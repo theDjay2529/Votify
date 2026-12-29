@@ -7,8 +7,8 @@ Working record for this project. Update it after every change: what changed, why
 ## Current status
 
 - The redesign and the code for all 11 fixes are live at https://votify-delta.vercel.app since 2026-12-29 (commit `eb0a9b9`).
-- Djay ran `supabase-patch-v3.sql` on the live database on 2026-12-29. The fixes have not been re-tested against the live database.
-- Still to check on the live site: real YouTube playback, Supabase Realtime, Google sign-in, a room with a PIN, Safari and Android TV.
+- Djay ran `supabase-patch-v3.sql` on the live database on 2026-12-29. Outside access to emails, votes and PINs was then refused in a live check.
+- Checked live in Chrome on 2026-12-29: sign-in, dashboard, resuming a room, real YouTube playback, the turning record, and pausing. Still to check there: a guest voting from a phone, Google sign-in as a guest, a room with a PIN, Safari and Android TV.
 
 ## Project in short
 
@@ -66,6 +66,14 @@ Working record for this project. Update it after every change: what changed, why
 - A SQL comment mentions a Flutter app. If it exists, it needs updating before patch v3, because direct inserts and vote reads are now refused.
 
 ## Log
+
+### 2026-12-29: Live check and small fixes
+
+- Checked on the live site with room 001, then paused it again. YouTube playback works, and the record turns with it.
+- Found there: with a long song title, "Now playing" sat on top of the orange record label and was hard to read. It is now under the title, next to "Added by", and the title stops before the label. It also shows on phones now.
+- The letters in the big Votify title on the landing page touched, so they have a little more space.
+- Files: `css/host.css`, `css/index.css`.
+- Checked: 101 browser checks pass, including new ones for a very long title at three widths.
 
 ### 2026-12-29: Pushed and deployed
 

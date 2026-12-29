@@ -4,7 +4,7 @@
 
 .landing { position: relative; min-height: 100vh; overflow: hidden; display: flex; align-items: center; padding: 32px max(6vw, 20px); }
 .landing-copy { position: relative; z-index: 1; width: 100%; max-width: 620px; }
-.landing h1 { font: 400 clamp(5rem, 12vw, 10rem)/0.85 var(--serif); letter-spacing: -0.045em; margin-left: -0.04em; }
+.landing h1 { font: 400 clamp(5rem, 12vw, 10rem)/0.85 var(--serif); letter-spacing: -0.02em; margin-left: -0.04em; }
 .tagline { font: 400 clamp(1.4rem, 2.4vw, 2.1rem)/1.2 var(--serif); margin: 26px 0 32px; }
 .options { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .option-card { display: flex; flex-direction: column; gap: 6px; padding: 22px; border-radius: 18px; transition: transform 0.2s var(--ease); }

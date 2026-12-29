@@ -48,13 +48,13 @@
 .under-player > * { position: relative; z-index: 1; }
 .under-player .vinyl-window { position: absolute; z-index: 0; }
 .under-player .vinyl { width: 560px; right: 150px; top: calc(50% - 280px); }
-.under-player .glass { background: linear-gradient(112deg, transparent 0 74%, rgba(255,240,220,.1) 74.2% 80%, transparent 80.2%), linear-gradient(90deg, var(--ink) 34%, transparent 62%); }
+.under-player .glass { background: linear-gradient(112deg, transparent 0 74%, rgba(255,240,220,.1) 74.2% 80%, transparent 80.2%), linear-gradient(90deg, var(--ink) 48%, transparent 66%); }
 .under-player .vinyl-window { transition: opacity 0.4s; }
 .now-playing-section:not(.active) .under-player .vinyl-window { opacity: 0; } /* the idle screen shows the big one */
-.now-playing-card { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; max-width: 62%; margin-right: auto; }
-.now-playing-title { grid-area: 1 / 1; font: 400 clamp(1.6rem, 3.1vh, 3.2rem)/1.25 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.now-playing-by { grid-area: 2 / 1; color: var(--cream-dim); font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.now-playing-badge { grid-area: 1 / 2; align-self: center; white-space: nowrap; color: var(--amber); font-weight: 600; font-size: 0.95rem; }
+.now-playing-card { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr); max-width: 52%; margin-right: auto; }
+.now-playing-title { grid-area: 1 / 1 / 2 / -1; font: 400 clamp(1.6rem, 3.1vh, 3.2rem)/1.25 var(--serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-playing-by { grid-area: 2 / 2; color: var(--cream-dim); font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.now-playing-badge { grid-area: 2 / 1; margin-right: 12px; white-space: nowrap; color: var(--amber); font-weight: 600; font-size: 0.95rem; }
 .btn-round { width: 56px; height: 56px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--ink); font-size: 1.15rem; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .btn-round:hover { background: #43231c; }
 .btn-round[aria-pressed='true'] { background: var(--cream); color: var(--ink); }
@@ -171,7 +171,6 @@
   .idle-title { font-size: 1.9rem; }
   .host-page .toast-container { left: 50%; bottom: 28px; }
   .now-playing-title { font-size: 1.3rem; }
-  .now-playing-badge { display: none; }
   .btn-round { width: 48px; height: 48px; }
   .host-side { min-height: auto; }
   .join-card { order: -1; }
