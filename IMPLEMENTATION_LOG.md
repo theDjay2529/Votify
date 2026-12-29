@@ -2,13 +2,13 @@
 
 Working record for this project. Update it after every change: what changed, why, which files, how it was checked, and what is left. Newest entry first.
 
-> Security: the live site still has these holes until patch v3 is run and the new code is deployed. Don't push this file to a public repo before then.
+> This file is in a public repo. Don't write down a new security hole here until its fix is live.
 
 ## Current status
 
-- The redesign and all 11 fixes are built and saved in this folder. Not live yet.
-- To go live: run `supabase-patch-v3.sql` in the Supabase SQL Editor, then push and deploy straight after. The old site code stops working properly once the patch is in.
-- Not tested yet: the new code with real YouTube playback, real Supabase Realtime, real Google sign-in, or on Safari and Android TV. Check these after deploying.
+- The redesign and the code for all 11 fixes are live at https://votify-delta.vercel.app since 2026-12-29 (commit `eb0a9b9`).
+- Djay ran `supabase-patch-v3.sql` on the live database on 2026-12-29. The fixes have not been re-tested against the live database.
+- Still to check on the live site: real YouTube playback, Supabase Realtime, Google sign-in, a room with a PIN, Safari and Android TV.
 
 ## Project in short
 
@@ -31,21 +31,25 @@ Working record for this project. Update it after every change: what changed, why
 
 - 2026-12-29: Use the home page look everywhere: cream and dark cards on the walnut background. This also changes the phone screen's colours, not its layout.
 
+- 2026-12-29: Join card: no written link, a Copy link button instead. Room name on top, moving if it is too long, bigger QR, and a Show PIN pill. Room name leaves the top bar so search gets the space.
+- 2026-12-29: Up next, History and delete stay inside the queue panel, at the height and size of Leave session. The QR gets a subtle raised frame.
+- 2026-12-29: Push to `main` on GitHub. Vercel deploys from there.
+
 ## To fix
 
 | # | Issue | Where | Status |
 |---|---|---|---|
-| 1 | PIN rooms can't be created: the column allows 4 to 8 characters, but the stored hash is longer | SQL | Fixed here, not live |
-| 2 | README setup skips `supabase-patch-v2.sql`, so a new install can't create rooms | README, SQL | Fixed here, not live |
-| 3 | Next song is picked by upvotes, not upvotes minus downvotes | `js/host.js` `playNextSong` | Fixed here, not live |
-| 4 | Guest Google sign-in loses the room code | `js/join.js`, `js/participant.js` | Fixed here, not live |
-| 5 | Anyone can read host email addresses | SQL, `js/auth.js` | Fixed here, not live |
-| 6 | A crafted song entry can run code on other screens | `js/host.js`, `js/participant.js` | Fixed here, not live |
-| 7 | Opening `participant.html?room=CODE` skips the PIN | `js/participant.js`, SQL | Fixed here, not live |
-| 8 | Votes can be faked and bans bypassed | SQL | Fixed here, not live |
-| 9 | Guests can call the history reload and remove other participants | SQL | Fixed here, not live |
-| 10 | Any signed-in user can open another host's screen and send a takeover | `js/host.js` | Fixed here, not live |
-| 11 | One Piped search server is down, and the host page has only two | `js/host.js`, `js/participant.js` | Fixed here, not live |
+| 1 | PIN rooms can't be created: the column allows 4 to 8 characters, but the stored hash is longer | SQL | Live, not re-tested there |
+| 2 | README setup skips `supabase-patch-v2.sql`, so a new install can't create rooms | README, SQL | Live, not re-tested there |
+| 3 | Next song is picked by upvotes, not upvotes minus downvotes | `js/host.js` `playNextSong` | Live, not re-tested there |
+| 4 | Guest Google sign-in loses the room code | `js/join.js`, `js/participant.js` | Live, not re-tested there |
+| 5 | Anyone can read host email addresses | SQL, `js/auth.js` | Live, not re-tested there |
+| 6 | A crafted song entry can run code on other screens | `js/host.js`, `js/participant.js` | Live, not re-tested there |
+| 7 | Opening `participant.html?room=CODE` skips the PIN | `js/participant.js`, SQL | Live, not re-tested there |
+| 8 | Votes can be faked and bans bypassed | SQL | Live, not re-tested there |
+| 9 | Guests can call the history reload and remove other participants | SQL | Live, not re-tested there |
+| 10 | Any signed-in user can open another host's screen and send a takeover | `js/host.js` | Live, not re-tested there |
+| 11 | One Piped search server is down, and the host page has only two | `js/host.js`, `js/participant.js` | Live, not re-tested there |
 
 ## Rules for this work
 
@@ -62,6 +66,13 @@ Working record for this project. Update it after every change: what changed, why
 - A SQL comment mentions a Flutter app. If it exists, it needs updating before patch v3, because direct inserts and vote reads are now refused.
 
 ## Log
+
+### 2026-12-29: Pushed and deployed
+
+- Djay ran `supabase-patch-v3.sql` on the live database, then asked for the push.
+- Pushed commit `eb0a9b9` to `main` on `theDjay2529/Votify`: 27 files, with everything in the entries below. `.env` files are git-ignored and not in it.
+- Checked: `npx vite build` passes. Vercel reports the deployment as completed, and the live home and host pages serve the new version. Nothing was tested on the live site beyond loading those two pages.
+- This log was updated afterwards: status, decisions and the issue table.
 
 ### 2026-12-29: Queue panel and QR frame, from Djay's third comments
 
@@ -81,7 +92,7 @@ Working record for this project. Update it after every change: what changed, why
 - The record in the now playing strip turns while a song plays and stops when it is paused. This was already in place. A test now checks it.
 - Files: `host.html`, `home.html` (PIN hint), `css/host.css`, `css/global.css`, `js/host.js`, `js/rooms.js`, `supabase-patch-v3.sql`, `README.md`.
 - Checked: 98 browser checks and 68 database checks pass.
-- The patch had not been run on the live database as of 18:07 IST.
+- The patch had not been run on the live database as of 18:07 IST. It has been since, see the top entry.
 
 ### 2026-12-29: Home page look on every page
 
