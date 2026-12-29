@@ -59,22 +59,27 @@ export async function signInWithGoogle() {
 }
 
 // ── Username + Password Sign-In ──────────────────────────────
-// Looks up the email linked to the username, then authenticates with Supabase.
+// Swaps the username and password for the account's email, then signs in with Supabase.
 export async function signInWithUsername(username, password) {
   if (!username || !password) throw new Error('Username and password are required.');
 
-  const { data: profile, error: profileErr } = await supabase
-    .from('profiles')
-    .select('email')
-    .eq('username', username.toLowerCase().trim())
-    .maybeSingle();
-
-  if (profileErr) throw new Error('Failed to look up account. Please try again.');
-  if (!profile) throw new Error('No account found with that username.');
-  if (!profile.email) throw new Error('This account does not have a password set. Please sign in with Google.');
+  // The email is only returned when the password is right (see patch v3).
+  const { data, error: lookupErr } = await supabase.rpc('email_for_login', {
+    p_username: username,
+    p_password: password,
+  });
+  if (lookupErr) throw new Error('Failed to look up account. Please try again.');
+  const account = data?.[0];
+  const problems = {
+    no_account: 'No account found with that username.',
+    no_password: 'This account does not have a password set. Please sign in with Google.',
+    wrong_password: 'Incorrect password. Please try again.',
+    locked: 'Too many failed attempts for this account. Please wait 5 minutes.',
+  };
+  if (account?.status !== 'ok') throw new Error(problems[account?.status] || 'Sign-in failed. Please try again.');
 
   const { error } = await supabase.auth.signInWithPassword({
-    email: profile.email,
+    email: account.email,
     password,
   });
 
@@ -100,7 +105,7 @@ export async function signOut() {
 export async function getProfile(userId) {
   const { data, error } = await supabase
     .from('profiles')
-    .select('*')
+    .select('id, username, avatar_url, created_at')
     .eq('id', userId)
     .maybeSingle();
   if (error) {
@@ -118,7 +123,7 @@ export function isProfileComplete(profile) {
 
 // ── First-Time Profile Setup ─────────────────────────────────
 // Called after first Google OAuth sign-in to set username + optional password.
-export async function setupProfile({ userId, email, username, password }) {
+export async function setupProfile({ userId, username, password }) {
   const clean = username.toLowerCase().trim();
 
   if (clean.length < 6) throw new Error('Username must be at least 6 characters.');
@@ -150,17 +155,9 @@ export async function setupProfile({ userId, email, username, password }) {
     }
   }
 
-  // Step 2: Upsert the profile row.
-  // We use upsert so it works whether the trigger stub exists or not.
-  // The INSERT policy (auth.uid() = id) allows this when the trigger races.
-  const { error: upsertErr } = await supabase
-    .from('profiles')
-    .upsert(
-      { id: userId, username: clean, email },
-      { onConflict: 'id' }
-    );
-
-  if (upsertErr) throw upsertErr;
+  // Step 2: Save the username. The database fills in the email itself.
+  const { error: saveErr } = await supabase.rpc('save_profile', { p_username: clean });
+  if (saveErr) throw saveErr;
 
   // Step 3: Verify the save actually worked.
   const { data: saved } = await supabase

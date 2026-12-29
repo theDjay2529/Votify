@@ -11,7 +11,7 @@ Everyone votes — the best songs rise to the top.
 
 <!-- BIG WEBSITE BUTTON -->
 <a href="https://votify-delta.vercel.app" target="_blank">
-  <img src="https://img.shields.io/badge/LAUNCH_VOTIFY-⚡_Go_to_Website-7c3aed?style=for-the-badge&logo=google-chrome&logoColor=white" alt="Launch Votify" height="48">
+  <img src="https://img.shields.io/badge/LAUNCH_VOTIFY-⚡_Go_to_Website-c96f4a?style=for-the-badge&logo=google-chrome&logoColor=white" alt="Launch Votify" height="48">
 </a>
 
 <br /><br />
@@ -79,7 +79,7 @@ Forgot a speaker for a party or jam session? Don't worry—just have everyone jo
 - **Backend** — [Supabase](https://supabase.com) (Postgres + Auth + RLS + Realtime)
 - **Hosting** — [Vercel](https://vercel.com)
 - **Playback** — YouTube IFrame Player API
-- **Search** — [Piped API](https://github.com/TeamPiped/Piped) (privacy-friendly YouTube proxy, no API key required)
+- **Search** — [Piped API](https://github.com/TeamPiped/Piped), with Invidious as a fallback (public servers, no API key required)
 
 ---
 
@@ -103,10 +103,16 @@ votify/
 │   ├── home.js              # Dashboard logic
 │   ├── host.js              # Full host playback + moderation logic
 │   ├── join.js              # Room join flow (code → PIN → identity)
-│   └── participant.js       # Participant queue, voting, and search logic
+│   ├── participant.js       # Participant queue, voting, and search logic
+│   └── ui.js                # Shared icons, search, toasts and list animations
 │
 ├── css/                     # Per-page stylesheets + global design tokens
-└── supabase-schema-v2.sql   # Full database schema with RLS policies
+├── img/                     # The record artwork
+├── supabase-schema-v2.sql   # Base schema (new projects only: it deletes existing tables)
+├── supabase-patch-v1.sql    # Run the patches in order after the schema
+├── supabase-patch-v2.sql
+├── supabase-patch-v3.sql    # Security rules: PINs, bans, votes and private emails
+└── IMPLEMENTATION_LOG.md    # What changed and why
 ```
 
 ---
@@ -147,7 +153,16 @@ cd Votify
 
 **2. Set up the database**
 
-In your Supabase project, go to **SQL Editor → New Query**, paste the contents of `supabase-schema-v2.sql`, and click **Run**.
+In your Supabase project, go to **SQL Editor → New Query**, and run these files one at a time, in this order:
+
+1. `supabase-schema-v2.sql`
+2. `supabase-patch-v1.sql`
+3. `supabase-patch-v2.sql`
+4. `supabase-patch-v3.sql`
+
+> **Warning:** `supabase-schema-v2.sql` deletes every Votify table and starts again. Only run it on a new project. To update an existing project, run only the patches it doesn't have yet.
+
+`supabase-patch-v3.sql` and the site code need each other. When updating a live site, run the patch and deploy the new code straight after.
 
 **3. Configure environment variables**
 
@@ -190,19 +205,20 @@ Open `http://localhost:3000`.
 
 ## Database Schema
 
-The full schema is in [`supabase-schema-v2.sql`](supabase-schema-v2.sql). Key tables:
+The base schema is in [`supabase-schema-v2.sql`](supabase-schema-v2.sql), and the patches build on it. Key tables:
 
 | Table | Purpose |
 |---|---|
 | `profiles` | Host accounts (linked to Supabase Auth) |
 | `rooms` | Room metadata (code, name, mode, PIN, status) |
+| `room_pins` | The PIN as typed, readable only by the room's host |
 | `queue` | Songs in a room's queue with vote counts |
 | `votes_cast` | Per-participant vote records (deduplication) |
 | `skip_votes` | Per-participant skip votes |
 | `room_participants` | Presence tracking for active participants |
 | `room_bans` | Banned participant tokens per room |
 
-**Row Level Security is enabled on every table.** Participants can only read/write within rooms they have joined. All vote mutations go through `SECURITY DEFINER` RPCs to prevent direct vote count manipulation.
+**Row Level Security is enabled on every table.** Guests join, add songs and vote only through `SECURITY DEFINER` functions, which check the PIN, bans and membership. Queue contents and room codes can be read by anyone with the public key.
 
 ---
 
@@ -210,7 +226,9 @@ The full schema is in [`supabase-schema-v2.sql`](supabase-schema-v2.sql). Key ta
 
 - All credentials are stored as environment variables — never in source code.
 - The Supabase `anon` key is intentionally public; all data access is gated by RLS policies.
-- Participant identity is tracked via a persistent UUID in `localStorage` — this is a presence token, not an authentication boundary.
+- Host email addresses and PINs can't be read through the public API. Only the host can read a room's PIN back.
+- Repeated wrong PINs and passwords are slowed down.
+- A guest is known by a private random token in `localStorage`. Someone who clears it counts as a new guest, so a ban on a guest is not permanent.
 - All user-controlled strings are HTML-escaped before rendering to prevent XSS.
 
 ---

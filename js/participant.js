@@ -1,18 +1,20 @@
 /* ============================================================
-   🎧 VOTIFY — Participant Logic (V2)
+   VOTIFY: Participant Logic (V2)
    Full realtime sync with host queue, paused room support,
    fixed syncChannel scope, and exact queue parity.
    ============================================================ */
 
 import { supabase } from './supabase-config.js';
 import { getOrCreateGuestToken, getUser } from './auth.js';
-import { getRoom, upsertParticipant, removeParticipant, isParticipantBanned } from './rooms.js';
+import { getRoom, joinRoom, removeParticipant, isParticipantBanned } from './rooms.js';
+import { escapeHtml, thumbImg, netScore, sortQueue, showToast, searchSkeleton, searchYouTube, updateList, swapText, ICONS } from './ui.js';
 import { castUpvote, castDownvote, removeVote, submitSkipVote, getVoteForItem, getSkipVoteCount, handleReloadLocalCleanups, syncLocalStateFromDB } from './voting.js';
 
 // ── State ──
 let roomCode = null;
 let roomData = null;
-let participantToken = null;
+let participantToken = null; // private, works like a password
+let participantId = null;    // public, what the host's list and kicks use
 let displayName = 'Guest';
 let isGuest = true;
 let queue = [];
@@ -44,7 +46,6 @@ const skipBtn         = document.getElementById('btn-skip-vote');
 const skipText        = document.getElementById('skip-vote-text');
 const identityModal   = document.getElementById('identity-modal');
 const statusModal     = document.getElementById('status-modal');
-const toastContainer  = document.getElementById('toast-container');
 const reconnectBanner = document.getElementById('reconnect-banner');
 const headerRoom      = document.getElementById('p-header-room');
 const listenPanel     = document.getElementById('listen-panel');
@@ -61,17 +62,18 @@ const offsetValueDisplay = document.getElementById('offset-value-display');
 // ── Init ─────────────────────────────────────────────────────
 async function init() {
   const params = new URLSearchParams(window.location.search);
-  roomCode = params.get('room')?.toUpperCase();
+  // Google sign-in comes back without the room, so the join page saved it
+  roomCode = (params.get('room') || sessionStorage.getItem('votify_join_room'))?.toUpperCase();
 
   if (!roomCode) {
-    window.location.replace('/join.html');
+    window.location.replace('join.html');
     return;
   }
 
   // 1. Validate room (returns active OR paused)
   roomData = await getRoom(roomCode);
   if (!roomData) {
-    showStatusModal('🚪', 'Room Not Found', 'This room code is invalid or the session has ended.');
+    showStatusModal(ICONS.door, 'Room not found', 'This room code is invalid or the session has ended.');
     return;
   }
 
@@ -80,12 +82,11 @@ async function init() {
   // 2. Resolve identity
   await resolveIdentity(params);
 
-  // 3. Check bans
-  const banned = await isParticipantBanned(roomData.id, participantToken);
-  if (banned) {
-    showStatusModal('🚫', 'Banned', 'You have been removed from this room by the host.');
-    return;
-  }
+  sessionStorage.removeItem('votify_join_room');
+  if (!params.get('room')) window.history.replaceState(null, '', `participant.html?room=${roomCode}`);
+
+  // 3. Join. The database checks the PIN and bans.
+  if (!await enterRoom()) return;
 
   // 4. Handle paused state
   if (roomData.status === 'paused') {
@@ -93,23 +94,22 @@ async function init() {
     showPausedBanner(true);
   }
 
-  // 5. Register presence
-  await upsertParticipant(roomData.id, participantToken, displayName, isGuest);
-
-  // 6. Show skeleton loader while loading queue
+  // 5. Show skeleton loader while loading queue
   renderQueueSkeleton();
   await refreshQueue();
 
-  // 7. Realtime
+  // 6. Realtime
   setupRealtime();
   setupListenTogetherParticipant();
 
-  // 8. Cleanup on unload
+  // 7. Cleanup on unload
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('beforeunload', handlePageHide);
+  // Coming back with the browser's back button restores a page that already left
+  window.addEventListener('pageshow', (e) => { if (e.persisted) window.location.reload(); });
 
   if (!roomIsPaused) {
-    showToast(`Joined ${roomData.name}! 🎧`, 'success');
+    showToast(`Joined ${roomData.name}`, 'success');
   }
 
   // Handle Back Gesture / Back Button
@@ -130,6 +130,42 @@ async function init() {
   });
 }
 
+// Joins (or rejoins) the room. Returns false if this person can't come in.
+async function enterRoom() {
+  let result;
+  try {
+    result = await joinRoom(roomCode, participantToken, displayName, isGuest);
+  } catch (err) {
+    console.error('[Votify] Join error:', err);
+    showStatusModal(ICONS.door, 'Could not join', 'Something went wrong while joining. Refresh the page to try again.');
+    return false;
+  }
+  if (result.status === 'ok') {
+    participantId = result.participant_id;
+    return true;
+  }
+  if (result.status === 'pin_required') {
+    window.location.replace(`join.html?room=${roomCode}`);
+  } else if (result.status === 'banned') {
+    showStatusModal(ICONS.block, 'Removed', 'You have been removed from this room by the host.');
+  } else {
+    showStatusModal(ICONS.door, 'Room not found', 'This room code is invalid or the session has ended.');
+  }
+  return false;
+}
+
+// Runs an action, rejoining once if the database no longer has this person in
+// the room. That can happen when a refresh and the old page's goodbye cross.
+async function asMember(action) {
+  try {
+    return await action();
+  } catch (err) {
+    if (!err.message?.startsWith('You are not in this room')) throw err;
+    if (!await enterRoom()) throw err;
+    return action();
+  }
+}
+
 function showLeaveConfirm() {
   const modal = document.getElementById('leave-confirm-modal');
   modal.classList.remove('hidden');
@@ -147,7 +183,7 @@ function showLeaveConfirm() {
   const onLeave = async () => {
     leaveBtn.disabled = true;
     await leaveRoom();
-    window.location.replace('/join.html');
+    window.location.replace('join.html');
   };
 
   stayBtn.addEventListener('click', onStay);
@@ -162,14 +198,14 @@ async function leaveRoom() {
   if (syncChannel) {
     try {
       if (syncChannel.send) {
-        await syncChannel.send({ type: 'broadcast', event: 'participant_left', payload: { participant_token: participantToken } });
+        await syncChannel.send({ type: 'broadcast', event: 'participant_left', payload: { participant_id: participantId } });
       }
     } catch (err) {
       console.warn('[Votify] Failed to broadcast leave event:', err);
     }
 
     try {
-      await syncChannel.untrack({ token: participantToken, name: displayName, isHost: false });
+      await syncChannel.untrack();
     } catch (err) {
       console.warn('[Votify] Failed to untrack presence:', err);
     }
@@ -232,19 +268,11 @@ function setupListenTogetherParticipant() {
 }
 
 function highlightResyncButton() {
-  if (!btnResyncAudio) return;
-  btnResyncAudio.style.background = 'var(--accent-gradient)';
-  btnResyncAudio.style.color = 'white';
-  btnResyncAudio.style.boxShadow = 'var(--shadow-glow-purple)';
-  btnResyncAudio.style.borderColor = 'transparent';
+  btnResyncAudio?.classList.add('needs-resync');
 }
 
 function clearResyncHighlight() {
-  if (!btnResyncAudio) return;
-  btnResyncAudio.style.background = '';
-  btnResyncAudio.style.color = '';
-  btnResyncAudio.style.boxShadow = '';
-  btnResyncAudio.style.borderColor = '';
+  btnResyncAudio?.classList.remove('needs-resync');
 }
 
 function triggerImmediateSync() {
@@ -332,7 +360,7 @@ async function startListening() {
 function setListenStatus(text, isError = false) {
   if (!listenStatus) return;
   listenStatus.textContent = text;
-  listenStatus.style.color = isError ? '#f87171' : '';
+  listenStatus.style.color = isError ? 'var(--danger)' : '';
 }
 
 function showPausedBanner(visible) {
@@ -350,12 +378,12 @@ function showPausedBanner(visible) {
 
 // ── Identity ─────────────────────────────────────────────────
 async function resolveIdentity(params) {
-  const urlToken = params.get('token');
-  const urlName  = params.get('name');
-  if (urlToken && urlName) {
-    participantToken = urlToken;
+  // Someone who chose "Continue as guest" stays a guest even if signed in
+  const urlName = params.get('name');
+  if (urlName && params.get('guest') === '1') {
+    participantToken = getOrCreateGuestToken();
     displayName = urlName;
-    isGuest = params.get('guest') !== '0';
+    isGuest = true;
     return;
   }
 
@@ -400,18 +428,10 @@ async function refreshQueue() {
       .from('queue')
       .select('*')
       .eq('room_id', roomData.id)
-      .eq('played', false)
-      .order('upvotes', { ascending: false })
-      .order('created_at', { ascending: true });
+      .eq('played', false);
 
     if (error) throw error;
-    queue = data || [];
-    queue.sort((a, b) => {
-      const netA = (a.upvotes || 0) - (a.downvotes || 0);
-      const netB = (b.upvotes || 0) - (b.downvotes || 0);
-      if (netB !== netA) return netB - netA;
-      return new Date(a.created_at) - new Date(b.created_at);
-    });
+    queue = sortQueue(data || []);
     const allActiveIds = queue.map(s => s.id);
     if (currentSong) {
       allActiveIds.push(currentSong.id);
@@ -426,13 +446,12 @@ async function refreshQueue() {
 function renderQueueSkeleton() {
   queueEmpty.classList.add('hidden');
   queueList.innerHTML = Array(4).fill(`
-    <div class="queue-card glass-card">
-      <div class="skeleton skeleton-thumb" style="width: 56px; height: 40px; border-radius: 4px;"></div>
-      <div class="queue-card-info" style="display:flex; flex-direction:column; gap:6px;">
-        <div class="skeleton skeleton-text" style="width: 80%; margin:0; height:12px;"></div>
-        <div class="skeleton skeleton-text short" style="width: 40%; margin:0; height:10px;"></div>
+    <div class="queue-card">
+      <div class="skeleton queue-card-thumb"></div>
+      <div class="queue-card-info">
+        <div class="skeleton skeleton-text"></div>
+        <div class="skeleton skeleton-text short"></div>
       </div>
-      <div class="vote-controls" style="width: 44px;"></div>
     </div>
   `).join('');
 }
@@ -450,35 +469,26 @@ function renderQueue() {
 
   queueEmpty.classList.add('hidden');
 
-  queueList.innerHTML = upNext.map((song, i) => {
-    const myVote   = getVoteForItem(song.id);
-    const net      = (song.upvotes || 0) - (song.downvotes || 0);
-    const rankClass = i === 0 ? 'gold' : i === 1 ? 'silver' : i === 2 ? 'bronze' : '';
+  updateList(queueList, upNext.map((song) => {
+    const myVote = getVoteForItem(song.id);
+    const net = netScore(song);
     const scoreClass = net > 0 ? 'pos' : net < 0 ? 'neg' : '';
-
-    const safeThumb = escapeAttr(song.thumbnail_url || '');
-    const safeYtId  = escapeAttr(extractYoutubeId(song.youtube_id || '') || song.youtube_id || '');
+    const off = roomIsPaused ? 'disabled' : '';
     return `
-      <div class="queue-card glass-card" data-id="${song.id}">
-        <span class="queue-card-rank ${rankClass}">${i + 1}</span>
-        <img class="queue-card-thumb" src="${safeThumb}" alt="" loading="lazy"
-             onerror="if(this.dataset.fallback!=='true'&&'${safeYtId}'){this.src='https://i.ytimg.com/vi/${safeYtId}/mqdefault.jpg';this.dataset.fallback='true';}else{this.style.display='none';}" />
+      <div class="queue-card" data-id="${song.id}">
+        ${thumbImg(song, 'queue-card-thumb')}
         <div class="queue-card-info">
           <div class="queue-card-title">${escapeHtml(song.title)}</div>
-          <div class="queue-card-added">by ${escapeHtml(song.added_by || 'Unknown')}</div>
+          <div class="queue-card-added">${escapeHtml(song.added_by || 'Unknown')}</div>
         </div>
         <div class="vote-controls">
-          <button class="vote-btn ${myVote === 'up' ? 'voted-up' : ''}" data-id="${song.id}" data-action="up" ${roomIsPaused ? 'disabled' : ''}>
-            <span class="vote-arrow">▲</span>
-          </button>
+          <button class="vote-btn ${myVote === 'up' ? 'voted-up' : ''}" data-id="${song.id}" data-action="up" aria-label="Vote up" aria-pressed="${myVote === 'up'}" ${off}>${ICONS.up}</button>
           <span class="vote-score ${scoreClass}">${net}</span>
-          <button class="vote-btn ${myVote === 'down' ? 'voted-down' : ''}" data-id="${song.id}" data-action="down" ${roomIsPaused ? 'disabled' : ''}>
-            <span class="vote-arrow">▽</span>
-          </button>
+          <button class="vote-btn ${myVote === 'down' ? 'voted-down' : ''}" data-id="${song.id}" data-action="down" aria-label="Vote down" aria-pressed="${myVote === 'down'}" ${off}>${ICONS.down}</button>
         </div>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   queueList.querySelectorAll('.vote-btn').forEach(btn => {
     btn.addEventListener('click', handleVote);
@@ -486,6 +496,18 @@ function renderQueue() {
 }
 
 // ── Voting ────────────────────────────────────────────────────
+function showVoteNow(btn, action, myVote) {
+  const controls = btn.closest('.vote-controls');
+  const score = controls.querySelector('.vote-score');
+  const value = { up: 1, down: -1 };
+  const next = myVote === action ? null : action;
+  const total = Number(score.textContent.replace('−', '-')) + (value[next] || 0) - (value[myVote] || 0);
+  score.textContent = total;
+  score.classList.toggle('neg', total < 0);
+  controls.querySelector('[data-action="up"]').classList.toggle('voted-up', next === 'up');
+  controls.querySelector('[data-action="down"]').classList.toggle('voted-down', next === 'down');
+}
+
 async function handleVote(e) {
   if (roomIsPaused) { showToast('Session is paused by host.', 'info'); return; }
   const btn    = e.currentTarget;
@@ -494,18 +516,20 @@ async function handleVote(e) {
   const myVote = getVoteForItem(id);
 
   btn.disabled = true;
+  showVoteNow(btn, action, myVote); // straight away; the real count follows
   try {
     if (myVote === action) {
-      await removeVote(id, participantToken);
+      await asMember(() => removeVote(id, participantToken));
     } else if (action === 'up') {
-      await castUpvote(id, participantToken);
+      await asMember(() => castUpvote(id, participantToken));
     } else {
-      await castDownvote(id, participantToken);
+      await asMember(() => castDownvote(id, participantToken));
     }
     await refreshQueue();
     if (syncChannel) syncChannel.send({ type: 'broadcast', event: 'queue_update', payload: {} });
   } catch (err) {
     showToast(err.message || 'Vote failed', 'error');
+    refreshQueue(); // puts the real vote back
   } finally {
     btn.disabled = false;
   }
@@ -516,7 +540,7 @@ async function handleSkipVote() {
   if (!currentSong || roomIsPaused) return;
   skipBtn.disabled = true;
   try {
-    await submitSkipVote(roomData.id, currentSong.id, participantToken);
+    await asMember(() => submitSkipVote(roomData.id, currentSong.id, participantToken));
     showToast('Skip vote recorded!', 'success');
     updateSkipProgress();
     if (syncChannel) syncChannel.send({ type: 'broadcast', event: 'skip_update', payload: {} });
@@ -530,7 +554,7 @@ async function updateSkipProgress() {
   if (!currentSong || !skipText) return;
   const count = await getSkipVoteCount(roomData.id, currentSong.id);
   const threshold = Math.ceil(presenceCount / 2);
-  skipText.textContent = `${count}/${threshold}`;
+  skipText.textContent = `${count} of ${threshold}`;
 }
 
 // ── Now Playing Sync ──────────────────────────────────────────
@@ -567,7 +591,7 @@ function updateNowPlaying(song, updatedAt = 0) {
   const changed = currentSong?.id !== song.id;
   currentSong = song;
   nowPlayingMini.classList.remove('hidden');
-  if (npmTitle) npmTitle.textContent = song.title;
+  if (npmTitle) swapText(npmTitle, song.title);
   if (skipBtn) skipBtn.disabled = roomIsPaused;
   updateSkipProgress();
 
@@ -593,7 +617,7 @@ function setupRealtime() {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${roomData.id}` }, (payload) => {
       if (payload.new.status === 'ended' || payload.new.status === 'paused') {
         if (payload.new.status === 'ended') {
-          showStatusModal('👋', 'Room Ended', 'The host has closed this session. Thanks for listening!');
+          showStatusModal(ICONS.door, 'Room ended', 'The host has closed this session. Thanks for listening!');
         } else {
           roomIsPaused = true;
           roomData.status = 'paused';
@@ -607,20 +631,12 @@ function setupRealtime() {
         refreshQueue();
       }
     })
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'rooms', filter: `id=eq.${roomData.id}` }, () => {
-      showStatusModal('👋', 'Room Closed', 'The host has closed this session. Thanks for listening!');
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'rooms', filter: `id=eq.${roomData.id}` }, (payload) => {
+      if (payload.old?.id && payload.old.id !== roomData.id) return; // another room
+      showStatusModal(ICONS.door, 'Room closed', 'The host has closed this session. Thanks for listening!');
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'room_bans', filter: `room_id=eq.${roomData.id}` }, (payload) => {
-      if (payload.new.participant_token === participantToken) {
-        showStatusModal('🚫', 'Kicked', 'You have been removed from this room.');
-        setTimeout(() => { window.location.replace('join.html'); }, 3000);
-      }
-    })
-    .on('broadcast', { event: 'kick' }, (payload) => {
-      if (payload.payload?.participant_token === participantToken) {
-        showStatusModal('🚫', 'Kicked', 'You have been removed from this room.');
-        setTimeout(() => { window.location.replace('join.html'); }, 3000);
-      }
+    .on('broadcast', { event: 'kick' }, ({ payload }) => {
+      if (payload?.participant_id === participantId) checkIfKicked();
     })
     .on('broadcast', { event: 'reload_sync' }, ({ payload }) => {
       if (payload && payload.ids) {
@@ -637,14 +653,16 @@ function setupRealtime() {
         updateNowPlaying(payload.currentSong, payload.updatedAt || Date.now());
       }
     })
-    .on('broadcast', { event: 'room_status_update' }, ({ payload }) => {
-      if (payload?.status === 'paused') {
+    .on('broadcast', { event: 'room_status_update' }, async () => {
+      // Anyone in the room can send a message, so ask the database what is true
+      const status = (await getRoom(roomCode).catch(() => null))?.status;
+      if (status === 'paused' && !roomIsPaused) {
         roomIsPaused = true;
         roomData.status = 'paused';
         showPausedBanner(true);
         if (isListeningActive && isListenPlayerReady) listenPlayer.pauseVideo();
-        showToast('Host has paused the session. 🎵', 'info');
-      } else if (payload?.status === 'active') {
+        showToast('Host has paused the session.', 'info');
+      } else if (status === 'active' && roomIsPaused) {
         roomIsPaused = false;
         roomData.status = 'active';
         showPausedBanner(false);
@@ -709,7 +727,8 @@ function setupRealtime() {
     .subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
         reconnectBanner.classList.remove('visible');
-        await syncChannel.track({ token: participantToken, name: displayName, isHost: false, isGuest });
+        await syncChannel.track({ pid: participantId, name: displayName, isHost: false, isGuest });
+        checkIfKicked(); // in case it happened while disconnected
         
         // Retry presence sync — presence state may not be immediately available
         // Attempt at 500ms, 1.5s, 3s to handle slow host presence hydration
@@ -726,57 +745,13 @@ function setupRealtime() {
     });
 }
 
-// ── Search ────────────────────────────────────────────────────
-const PIPED_INSTANCES = [
-  'https://api.piped.private.coffee',
-  'https://pipedapi.kavin.rocks',
-  'https://pipedapi.tokhmi.xyz',
-  'https://pipedapi.syncpundit.io',
-];
-
-const INVIDIOUS_INSTANCES = [
-  'https://inv.thepixora.com',
-  'https://invidious.nerdvpn.de',
-  'https://inv.nadeko.net',
-  'https://invidious.jing.rocks',
-];
-
-async function searchYouTube(query) {
-  for (const instance of PIPED_INSTANCES) {
-    try {
-      const res = await fetch(`${instance}/search?q=${encodeURIComponent(query)}&filter=videos`, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (data?.items?.length) {
-        return data.items.filter(v => v.type === 'stream').slice(0, 8).map(v => ({
-          youtube_id: (v.url || '').replace('/watch?v=', '') || v.videoId,
-          title: v.title,
-          thumbnail_url: v.thumbnail || `https://i.ytimg.com/vi/${(v.url || '').replace('/watch?v=', '')}/mqdefault.jpg`,
-          author: v.uploaderName || '',
-        }));
-      }
-    } catch { continue; }
-  }
-  for (const instance of INVIDIOUS_INSTANCES) {
-    try {
-      const res = await fetch(`${instance}/api/v1/search?q=${encodeURIComponent(query)}&type=video`, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (Array.isArray(data) && data.length) {
-        return data.filter(v => v.type === 'video').slice(0, 8).map(v => ({
-          youtube_id: v.videoId,
-          title: v.title,
-          thumbnail_url: v.videoThumbnails?.find(t => t.quality === 'medium')?.url
-            || v.videoThumbnails?.[0]?.url
-            || `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
-          author: v.author || '',
-        }));
-      }
-    } catch { continue; }
-  }
-  throw new Error('All search instances failed');
+async function checkIfKicked() {
+  if (!await isParticipantBanned(roomData.id, participantToken)) return;
+  showStatusModal(ICONS.block, 'Removed', 'You have been removed from this room.');
+  setTimeout(() => { window.location.replace('join.html'); }, 3000);
 }
 
+// ── Search ────────────────────────────────────────────────────
 searchInput.addEventListener('input', () => {
   const q = searchInput.value.trim();
   if (q) {
@@ -810,81 +785,63 @@ async function performSearch(q) {
   if (roomIsPaused) { showToast('Session is paused — search is disabled.', 'info'); return; }
   searchSpinner.classList.remove('hidden');
   resultsSection.classList.remove('hidden');
-  resultsList.innerHTML = `
-    ${[1,2,3,4].map(() => `
-      <div class="result-skeleton">
-        <div class="skeleton skeleton-thumb"></div>
-        <div class="skeleton-info">
-          <div class="skeleton skeleton-text"></div>
-          <div class="skeleton skeleton-text short"></div>
-        </div>
-      </div>
-    `).join('')}
-  `;
+  resultsList.innerHTML = searchSkeleton(4);
 
   try {
     const results = await searchYouTube(q);
     if (!results.length) {
-      resultsList.innerHTML = `<p style="text-align:center;color:var(--text-muted);padding:var(--space-lg);">No results found</p>`;
+      resultsList.innerHTML = '<p class="results-note">No results found</p>';
       return;
     }
-    resultsList.innerHTML = results.map(r => {
-      const safeThumb = escapeAttr(r.thumbnail_url || '');
-      const safeYtId  = escapeAttr(r.youtube_id || '');
-      return `
-        <div class="result-card glass-card-hover"
-             data-ytid="${safeYtId}"
-             data-title="${escapeAttr(r.title)}"
-             data-thumb="${safeThumb}">
-          <img class="result-thumb" src="${safeThumb}" alt="" loading="lazy"
-               onerror="this.src='https://i.ytimg.com/vi/${safeYtId}/mqdefault.jpg'" />
-          <div class="result-info">
-            <div class="result-title">${escapeHtml(r.title)}</div>
-            <div class="result-author">${escapeHtml(r.author)}</div>
-          </div>
-          <div class="result-add-icon">➕</div>
-        </div>
-      `;
-    }).join('');
+    resultsList.innerHTML = results.map(r => `
+      <button type="button" class="result-card"
+              data-ytid="${escapeHtml(r.youtube_id)}"
+              data-title="${escapeHtml(r.title)}"
+              data-thumb="${escapeHtml(r.thumbnail_url)}">
+        ${thumbImg(r, 'result-thumb')}
+        <span class="result-info">
+          <span class="result-title">${escapeHtml(r.title)}</span>
+          <span class="result-author">${escapeHtml(r.author)}</span>
+        </span>
+        <span class="result-add-icon">${ICONS.plus}</span>
+      </button>
+    `).join('');
 
     resultsList.querySelectorAll('.result-card').forEach(card => {
       card.addEventListener('click', () => addSong(card));
     });
 
   } catch (err) {
-    resultsList.innerHTML = `<p style="color:var(--text-muted);text-align:center;padding:var(--space-lg);">Search is down right now — try again in a sec! 🎵</p>`;
+    resultsList.innerHTML = '<p class="results-note">Search is down right now. Try again in a moment.</p>';
   } finally {
     searchSpinner.classList.add('hidden');
   }
 }
 
 async function addSong(card) {
-  if (roomIsPaused) { showToast('Session is paused by host. Hang tight! 🎵', 'info'); return; }
+  if (roomIsPaused) { showToast('Session is paused by host. Hang tight.', 'info'); return; }
   if (card.classList.contains('adding')) return;
   card.classList.add('adding');
-  card.querySelector('.result-add-icon').textContent = '⏳';
+  card.querySelector('.result-add-icon').innerHTML = '<span class="spinner"></span>';
 
   try {
-    const { data, error } = await supabase.from('queue').insert({
-      room_id: roomData.id,
-      youtube_id: card.dataset.ytid,
-      title: card.dataset.title,
-      thumbnail_url: card.dataset.thumb,
-      added_by: displayName,
-      upvotes: 0,
-      downvotes: 0,
-    }).select();
-
-    if (error) throw error;
-
-    // Automatically upvote the song they just added
-    await castUpvote(data[0].id, participantToken);
+    // Adds the song with this person's upvote already on it
+    await asMember(async () => {
+      const { error } = await supabase.rpc('add_song', {
+        p_room_id: roomData.id,
+        p_token: participantToken,
+        p_youtube_id: card.dataset.ytid,
+        p_title: card.dataset.title,
+        p_thumbnail_url: card.dataset.thumb,
+      });
+      if (error) throw error;
+    });
     await refreshQueue();
 
     // Broadcast update to all other participants
     if (syncChannel) syncChannel.send({ type: 'broadcast', event: 'queue_update', payload: {} });
 
-    card.querySelector('.result-add-icon').textContent = '✅';
+    card.querySelector('.result-add-icon').innerHTML = ICONS.check;
     setTimeout(() => {
       searchInput.value = '';
       searchClear.classList.add('hidden');
@@ -892,14 +849,9 @@ async function addSong(card) {
       resultsList.innerHTML = '';
     }, 600);
   } catch (err) {
-    // Show a specific message if room is paused at DB level
-    if (err.message?.includes('row-level security') || err.message?.includes('violates')) {
-      showToast('This room is currently paused. Songs cannot be added.', 'info');
-    } else {
-      console.error('[Votify] addSong error:', err);
-    }
+    showToast(err.message === 'This room is paused.' ? 'This room is paused. Songs cannot be added.' : (err.message || 'Failed to add song'), 'error');
     card.classList.remove('adding');
-    card.querySelector('.result-add-icon').textContent = '➕';
+    card.querySelector('.result-add-icon').innerHTML = ICONS.plus;
   }
 }
 
@@ -908,51 +860,11 @@ if (skipBtn) skipBtn.addEventListener('click', handleSkipVote);
 
 // ── Utils ─────────────────────────────────────────────────────
 function showStatusModal(icon, title, desc) {
-  document.getElementById('status-icon').textContent = icon;
+  document.getElementById('status-icon').innerHTML = icon; // always one of ICONS
   document.getElementById('status-title').textContent = title;
   document.getElementById('status-desc').textContent = desc;
-  statusModal.style.position = 'fixed';
-  statusModal.style.inset = '0';
-  statusModal.style.zIndex = '99999';
-  statusModal.style.backdropFilter = 'blur(12px)';
-  statusModal.style.background = 'rgba(0,0,0,0.75)';
-  statusModal.style.display = 'flex';
-  statusModal.style.alignItems = 'center';
-  statusModal.style.justifyContent = 'center';
   statusModal.classList.remove('hidden');
 }
-
-function showToast(msg, type = 'info') {
-  while (toastContainer.children.length >= 2) {
-    toastContainer.firstElementChild.remove();
-  }
-  const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.textContent = msg;
-  toastContainer.appendChild(t);
-  setTimeout(() => { t.classList.add('toast-exit'); setTimeout(() => t.remove(), 300); }, 3500);
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  const div = document.createElement('div');
-  div.textContent = String(str);
-  return div.innerHTML;
-}
-
-function extractYoutubeId(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  const match = raw.match(/(?:v=|youtu\.be\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/);
-  if (match?.[1]) return match[1];
-  const candidate = raw.split(/[?&]/)[0].split('/').pop();
-  return candidate && /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : '';
-}
-
-function escapeAttr(str) {
-  return String(str || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
 
 // Start
 init();

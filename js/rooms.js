@@ -105,6 +105,13 @@ export async function roomRequiresPin(code) {
   return !data; // If verify with empty pin returns false → room has a PIN
 }
 
+// ── Read the PIN (host only) ─────────────────────────────────
+// The database only returns it to the host who made the room.
+export async function getRoomPin(roomId) {
+  const { data } = await supabase.from('room_pins').select('pin').eq('room_id', roomId).maybeSingle();
+  return data?.pin ?? null;
+}
+
 // ── Verify Room PIN (participant-facing) ─────────────────────
 // Calls a SECURITY DEFINER RPC — participant never reads pin column directly.
 export async function verifyRoomPin(code, pin) {
@@ -195,43 +202,48 @@ export async function kickParticipant(roomId, participantToken, displayName) {
     .eq('participant_token', participantToken);
 }
 
-// ── Check if Participant is Banned ───────────────────────────
-export async function isParticipantBanned(roomId, token) {
-  const { data } = await supabase
-    .from('room_bans')
-    .select('id')
-    .eq('room_id', roomId)
-    .eq('participant_token', token)
-    .maybeSingle();
-  return !!data;
+// ── Join a Room (participant-facing) ──────────────────────────
+// The database checks the PIN and bans, then records the participant.
+// Returns { status, participant_id }, where status is one of
+// 'ok', 'pin_required', 'banned' or 'not_found'.
+export async function joinRoom(code, token, displayName, isGuest) {
+  const { data, error } = await supabase.rpc('join_room', {
+    p_code: code,
+    p_token: token,
+    p_name: displayName,
+    p_is_guest: isGuest,
+    p_pin: sessionStorage.getItem(`votify_pin_${code}`),
+  });
+  if (error) throw error;
+  return data[0];
 }
 
-// ── Register / Heartbeat Participant Presence ─────────────────
-export async function upsertParticipant(roomId, token, displayName, isGuest) {
-  const { error } = await supabase
-    .from('room_participants')
-    .upsert(
-      {
-        room_id: roomId,
-        participant_token: token,
-        display_name: displayName,
-        is_guest: isGuest,
-        last_seen_at: new Date().toISOString(),
-      },
-      { onConflict: 'room_id,participant_token' }
-    );
-  if (error) console.error('[Votify] Participant upsert error:', error);
+// ── Check if This Participant is Banned ───────────────────────
+export async function isParticipantBanned(roomId, token) {
+  const { data } = await supabase.rpc('am_i_banned', { p_room_id: roomId, p_token: token });
+  return data === true;
 }
 
 // ── Remove Participant on Voluntary Leave ─────────────────────
-// Routes through the leave_room RPC so the server validates the
-// token match — a raw DELETE with USING (true) could be abused.
 export async function removeParticipant(roomId, participantToken) {
   const { error } = await supabase.rpc('leave_room', {
     p_room_id: roomId,
     p_token:   participantToken,
   });
   if (error) console.error('[Votify] Remove participant error:', error);
+}
+
+// ── Host Takeover ─────────────────────────────────────────────
+// The room records which browser is hosting. Only the host account can change
+// it, so a takeover message can be checked before it is believed.
+export async function claimHosting(roomId, instanceId) {
+  const { error } = await supabase.from('rooms').update({ host_instance: instanceId }).eq('id', roomId);
+  if (error) throw error;
+}
+
+export async function getHostInstance(roomId) {
+  const { data } = await supabase.from('rooms').select('host_instance').eq('id', roomId).maybeSingle();
+  return data?.host_instance ?? null;
 }
 
 // ── Get Participant List for Host ────────────────────────────

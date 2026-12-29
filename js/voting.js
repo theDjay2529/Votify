@@ -94,13 +94,11 @@ export async function submitSkipVote(roomId, queueItemId, participantToken) {
     throw new Error('Already voted to skip this song.');
   }
 
-  const { error } = await supabase
-    .from('skip_votes')
-    .insert({
-      room_id: roomId,
-      queue_item_id: queueItemId,
-      participant_token: participantToken,
-    });
+  const { error } = await supabase.rpc('submit_skip_vote', {
+    p_room_id: roomId,
+    p_queue_id: queueItemId,
+    p_token: participantToken,
+  });
 
   if (error) {
     if (error.code === '23505') throw new Error('Already voted to skip this song.');
@@ -114,7 +112,7 @@ export async function submitSkipVote(roomId, queueItemId, participantToken) {
 export async function getSkipVoteCount(roomId, queueItemId) {
   const { count, error } = await supabase
     .from('skip_votes')
-    .select('*', { count: 'exact', head: true })
+    .select('id', { count: 'exact', head: true })
     .eq('room_id', roomId)
     .eq('queue_item_id', queueItemId);
 
@@ -135,39 +133,22 @@ export async function clearSkipVotes(roomId, queueItemId) {
 export async function syncLocalStateFromDB(queueIds, participantToken) {
   if (!participantToken || !queueIds || queueIds.length === 0) return;
   try {
-    // 1. Fetch all votes cast by this participant for the active tracks
-    const { data: dbVotes, error: votesError } = await supabase
-      .from('votes_cast')
-      .select('queue_id, vote_type')
-      .eq('participant_token', participantToken)
-      .in('queue_id', queueIds);
+    // The database only returns this participant's own votes.
+    const { data, error } = await supabase.rpc('my_votes', {
+      p_token: participantToken,
+      p_queue_ids: queueIds,
+    });
+    if (error) throw error;
 
-    if (!votesError && dbVotes) {
-      const localState = JSON.parse(localStorage.getItem(LOCAL_VOTE_KEY) || '{}');
-      // Clear current room active IDs first, then populate from DB
-      for (const id of queueIds) {
-        delete localState[id];
-      }
-      for (const row of dbVotes) {
-        localState[row.queue_id] = row.vote_type;
-      }
-      localStorage.setItem(LOCAL_VOTE_KEY, JSON.stringify(localState));
+    const votes = getLocalVoteState();
+    const skips = new Set(JSON.parse(localStorage.getItem(LOCAL_SKIP_KEY) || '[]'));
+    for (const id of queueIds) { delete votes[id]; skips.delete(id); }
+    for (const row of data) {
+      if (row.vote_type) votes[row.queue_id] = row.vote_type;
+      if (row.skipped) skips.add(row.queue_id);
     }
-
-    // 2. Fetch all skip votes cast by this participant for the active tracks
-    const { data: dbSkips, error: skipsError } = await supabase
-      .from('skip_votes')
-      .select('queue_item_id')
-      .eq('participant_token', participantToken)
-      .in('queue_item_id', queueIds);
-
-    if (!skipsError && dbSkips) {
-      const skips = dbSkips.map(row => row.queue_item_id);
-      const localSkips = JSON.parse(localStorage.getItem(LOCAL_SKIP_KEY) || '[]');
-      const filteredSkips = localSkips.filter(id => !queueIds.includes(id));
-      const newSkips = [...filteredSkips, ...skips];
-      localStorage.setItem(LOCAL_SKIP_KEY, JSON.stringify(newSkips));
-    }
+    localStorage.setItem(LOCAL_VOTE_KEY, JSON.stringify(votes));
+    localStorage.setItem(LOCAL_SKIP_KEY, JSON.stringify([...skips]));
   } catch (err) {
     console.error('Failed to sync local voting states from DB', err);
   }

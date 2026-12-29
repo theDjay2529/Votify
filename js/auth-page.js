@@ -7,16 +7,7 @@ import {
   isProfileComplete,
   setupProfile,
 } from './auth.js';
-
-// ── Toast ────────────────────────────────────────────────────
-const toastContainer = document.getElementById('toast-container');
-function showToast(msg, type = 'info') {
-  const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.textContent = msg;
-  toastContainer.appendChild(t);
-  setTimeout(() => { t.classList.add('toast-exit'); setTimeout(() => t.remove(), 300); }, 3500);
-}
+import { showToast } from './ui.js';
 
 // ── Profile Setup Overlay ─────────────────────────────────────
 let pendingUser = null;
@@ -159,17 +150,16 @@ document.getElementById('setup-form').addEventListener('submit', async (e) => {
   try {
     await setupProfile({
       userId: pendingUser.id,
-      email: pendingUser.email,
       username,
       password: password || null,
     });
-    showToast('Profile set up! Welcome to Votify 🎧', 'success');
+    showToast('Profile set up! Welcome to Votify', 'success');
     setTimeout(() => window.location.replace('home.html'), 1000);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove('hidden');
     btn.disabled = false;
-    btn.textContent = 'Save & Continue →';
+    btn.textContent = 'Save and continue';
   }
 });
 

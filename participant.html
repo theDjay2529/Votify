@@ -2,134 +2,79 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Votify — Vote for Songs</title>
-  <meta name="description" content="Search for songs and vote them up the queue — the crowd decides what plays next!" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎧</text></svg>" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#4a231b" />
+  <title>Votify: vote for songs</title>
+  <meta name="description" content="Search for songs and vote for what plays next." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='48' fill='%2321100d'/><circle cx='50' cy='50' r='19' fill='%23c96f4a'/><circle cx='50' cy='50' r='4' fill='%23f0dfc6'/></svg>" />
+  <style>html { background: #4a231b; } @view-transition { navigation: auto; }</style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" />
   <link rel="stylesheet" href="/css/global.css" />
   <link rel="stylesheet" href="/css/participant.css" />
 </head>
 <body>
-  <!-- Background -->
-  <div class="bg-grid"></div>
-  <div class="bg-glow purple"></div>
-  <div class="bg-glow cyan"></div>
-
-  <!-- V2: Pause Overlay -->
   <div class="pause-overlay" id="pause-overlay">
-    <div class="pause-overlay-icon">
-      <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
-    </div>
-    <div class="pause-overlay-text">Session Paused</div>
-    <div class="pause-overlay-sub">The host has stepped away. Audio will resume shortly!</div>
+    <div class="pause-overlay-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></div>
+    <div class="pause-overlay-text">Session paused</div>
+    <div class="pause-overlay-sub">The host has stepped away. The music will be back shortly.</div>
   </div>
 
-  <!-- Reconnecting banner -->
-  <div class="reconnect-banner" id="reconnect-banner">
-    ⚠️ Reconnecting to server...
-  </div>
-
-  <!-- Toast container -->
+  <div class="reconnect-banner" id="reconnect-banner">Reconnecting to the server...</div>
   <div class="toast-container" id="toast-container"></div>
 
-  <!-- Header -->
   <header class="p-header">
-    <a href="/join.html" class="p-header-brand">
-      <span class="p-header-logo">🎧</span>
-      <span class="p-header-title gradient-text">Votify</span>
-    </a>
-    <!-- V2: Room name shown in header -->
+    <a href="join.html" class="brand">Votify</a>
     <div class="p-header-room" id="p-header-room">Joining room...</div>
   </header>
 
-  <!-- Main content -->
   <main class="p-main">
-    <!-- Search Section -->
+    <!-- Search -->
     <section class="search-section" id="search-section">
-      <div class="search-wrapper glass-card">
-        <span class="search-icon">🔍</span>
-        <input
-          type="text"
-          id="search-input"
-          class="search-input"
-          placeholder="Search for a song..."
-          autocomplete="off"
-          aria-label="Search for songs"
-        />
-        <button class="search-clear hidden" id="search-clear" aria-label="Clear search">✕</button>
-        <div class="search-spinner hidden" id="search-spinner">
-          <div class="spinner"></div>
-        </div>
+      <div class="search-wrapper">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+        <input type="text" id="search-input" class="search-input" placeholder="Search for a song" autocomplete="off" aria-label="Search for a song" />
+        <div class="search-spinner hidden" id="search-spinner"><div class="spinner"></div></div>
+        <button class="search-clear hidden" id="search-clear" aria-label="Clear search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
     </section>
 
-    <!-- Search Results -->
     <section class="results-section hidden" id="results-section">
-      <h2 class="section-title">Search Results</h2>
+      <h2 class="section-title">Search results</h2>
       <div class="results-list" id="results-list"></div>
     </section>
 
-    <!-- Now Playing mini (V2: includes skip vote button) -->
-    <section class="now-playing-mini glass-card hidden" id="now-playing-mini">
-      <div class="npm-badge">
-        <span class="pulse-dot-sm"></span>
-        NOW PLAYING
+    <!-- Now playing, with skip votes -->
+    <section class="now-playing-mini hidden" id="now-playing-mini">
+      <div class="npm-text">
+        <span class="npm-badge">Now playing</span>
+        <div class="npm-title" id="npm-title">Waiting for songs...</div>
       </div>
-      <div class="npm-title" id="npm-title">Waiting for songs...</div>
-      <!-- V2: Skip vote -->
-      <button class="npm-skip" id="btn-skip-vote" title="Vote to skip this song">
-        <span class="npm-skip-icon">⏭</span>
-        <span id="skip-vote-text">0/0</span>
+      <button class="npm-skip" id="btn-skip-vote" title="Vote to skip this song" aria-label="Vote to skip this song">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l10 7-10 7zM19 5v14"/></svg><span id="skip-vote-text">0 of 0</span>
       </button>
     </section>
 
-    <section class="listen-panel glass-card hidden" id="listen-panel">
-      <div class="listen-panel-top">
-        <div>
-          <div class="listen-kicker">Listen Together</div>
-          <div class="listen-status" id="listen-status">Waiting for host audio</div>
-        </div>
-        <div class="listen-wave" aria-hidden="true">
-          <span></span><span></span><span></span><span></span>
-        </div>
-      </div>
+    <!-- Listen Together -->
+    <section class="listen-panel hidden" id="listen-panel">
+      <h2 class="section-title">Listen together</h2>
+      <p class="listen-status" id="listen-status">Waiting for host audio</p>
       <div class="listen-actions">
-        <button class="listen-button" id="btn-start-listening">Start Listening</button>
-        <button class="listen-button secondary" id="btn-resync-audio" disabled>Resync</button>
+        <button class="btn-primary" id="btn-start-listening">Start Listening</button>
+        <button class="btn-secondary" id="btn-resync-audio" disabled>Resync</button>
       </div>
-
-      <!-- Manual Offset Section (Expanded dynamically) -->
-      <div id="offset-control-panel" class="hidden" style="margin-top: var(--space-md); padding-top: var(--space-md); border-top: 1px solid var(--border-subtle); transition: all var(--duration-normal) var(--ease-out);">
-        <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px; text-align: center;">
-          Playback Sync Adjustment
+      <div id="offset-control-panel" class="offset-panel hidden">
+        <div class="offset-side">
+          <button id="btn-offset-minus" class="btn-secondary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>0.25s</button>
+          <span>You are ahead of the host</span>
         </div>
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); flex-wrap: nowrap;">
-          <!-- Decrease Offset / Delay (User is faster than host) -->
-          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;">
-            <span style="font-size: 0.58rem; color: var(--text-muted); text-align: center; line-height: 1.2;">You are faster than host</span>
-            <button id="btn-offset-minus" class="btn-secondary" style="padding: 6px 8px; font-size: 0.78rem; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: var(--radius-md); width: 100%; max-width: 80px; border: 1px solid var(--border-subtle);">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="10" height="10"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              -0.25s
-            </button>
-          </div>
-
-          <!-- Current Offset Value Display -->
-          <div style="display: flex; flex-direction: column; align-items: center; min-width: 60px; flex-shrink: 0;">
-            <span style="font-size: 0.6rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 2px;">Offset</span>
-            <span id="offset-value-display" style="font-size: 1.05rem; font-weight: 800; font-family: monospace; color: var(--accent-secondary);">+0.25s</span>
-          </div>
-
-          <!-- Increase Offset / Advance (Host is faster than user) -->
-          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px;">
-            <span style="font-size: 0.58rem; color: var(--text-muted); text-align: center; line-height: 1.2;">Host is faster than you</span>
-            <button id="btn-offset-plus" class="btn-secondary" style="padding: 6px 8px; font-size: 0.78rem; display: flex; align-items: center; justify-content: center; gap: 4px; border-radius: var(--radius-md); width: 100%; max-width: 80px; border: 1px solid var(--border-subtle);">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="10" height="10"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              +0.25s
-            </button>
-          </div>
+        <div class="offset-now"><strong id="offset-value-display">+0.25s</strong><span>Offset</span></div>
+        <div class="offset-side">
+          <button id="btn-offset-plus" class="btn-secondary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>0.25s</button>
+          <span>The host is ahead of you</span>
         </div>
       </div>
-
       <label class="listen-volume">
         <span>Volume</span>
         <input type="range" id="listen-volume" min="0" max="100" step="5" value="100" />
@@ -137,67 +82,55 @@
       <div id="listen-yt-container" style="display: none; pointer-events: none;"></div>
     </section>
 
-    <!-- Queue Section (V2: shows net score and dual vote buttons) -->
+    <!-- Queue -->
     <section class="queue-section" id="queue-section">
       <div class="section-header">
-        <h2 class="section-title">🗳️ Queue</h2>
-        <span class="queue-badge" id="queue-badge">0</span>
+        <h2 class="section-title">Vote for what’s next</h2>
+        <span class="count" id="queue-badge">0</span>
       </div>
       <div class="queue-list" id="queue-list"></div>
-    
-      <div class="queue-empty hidden glass-card" id="queue-empty" style="padding: 40px 20px; border-radius: var(--radius-lg); margin-top: 10px;">
-        <div class="queue-empty-icon" style="font-size: 3rem; margin-bottom: 12px; filter: drop-shadow(0 0 12px rgba(168, 85, 247, 0.4));">🎧</div>
-        <p style="font-weight: 700; font-size: 1.1rem; color: var(--text-primary);">The queue is empty</p>
-        <p class="queue-empty-hint" style="color: var(--text-secondary); font-size: 0.85rem; margin-top: 8px;">Use the search bar above to start adding songs to the room!</p>
+      <div class="queue-empty hidden" id="queue-empty">
+        <p>The queue is empty</p>
+        <p class="queue-empty-hint">Search above to add the first song</p>
       </div>
     </section>
   </main>
 
-  <!-- V2: Identity Modal -->
-  <div class="identity-modal-overlay hidden" id="identity-modal">
-    <div class="identity-card glass-card">
-      <div class="identity-icon">👋</div>
-      <h2 class="identity-title">What's your name?</h2>
-      <p class="identity-desc">Enter a display name to join the room and start voting.</p>
+  <!-- Name -->
+  <div class="identity-modal-overlay hidden" id="identity-modal" role="dialog" aria-modal="true" aria-labelledby="identity-heading">
+    <div class="modal-content">
+      <h2 class="modal-title" id="identity-heading">What’s your name?</h2>
+      <p class="modal-message">It shows next to the songs you add.</p>
       <form class="identity-form" id="identity-form">
-        <input
-          type="text"
-          id="p-identity-name"
-          class="identity-input"
-          placeholder="Your name..."
-          maxlength="20"
-          autocomplete="off"
-          required
-        />
-        <button type="submit" class="btn-primary">Enter Room →</button>
+        <input type="text" id="p-identity-name" class="form-input" placeholder="Your name" aria-label="Your name" maxlength="20" autocomplete="off" required />
+        <button type="submit" class="btn-primary">Enter room</button>
       </form>
     </div>
   </div>
 
-  <!-- V2: Status Modal (room ended / kicked) -->
-  <div class="identity-modal-overlay hidden" id="status-modal">
-    <div class="identity-card glass-card">
-      <div class="identity-icon" id="status-icon">👋</div>
-      <h2 class="identity-title" id="status-title">Room Ended</h2>
-      <p class="identity-desc" id="status-desc">This session has been closed by the host.</p>
-      <a href="join.html" class="btn-primary">Join Another Room</a>
+  <!-- Room ended, kicked, not found -->
+  <div class="identity-modal-overlay hidden" id="status-modal" role="dialog" aria-modal="true" aria-labelledby="status-title">
+    <div class="modal-content">
+      <div class="modal-icon" id="status-icon"></div>
+      <h2 class="modal-title" id="status-title">Room ended</h2>
+      <p class="modal-message" id="status-desc">This session has been closed by the host.</p>
+      <a href="join.html" class="btn-primary">Join another room</a>
     </div>
   </div>
 
-  <!-- V2: Leave Confirmation Modal -->
-  <div class="identity-modal-overlay hidden" id="leave-confirm-modal">
-    <div class="identity-card glass-card">
-      <div class="identity-icon">🚪</div>
-      <h2 class="identity-title">Leave Room?</h2>
-      <p class="identity-desc">Are you sure you want to exit this session?</p>
-      <div class="modal-actions" style="display: flex; gap: 12px; justify-content: center;">
-        <button id="btn-stay-room" class="btn-secondary" style="flex: 1;">Stay</button>
-        <button id="btn-leave-room" class="btn-primary" style="flex: 1; background: #ef4444;">Leave</button>
+  <!-- Leave -->
+  <div class="identity-modal-overlay hidden" id="leave-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+    <div class="modal-content">
+      <h2 class="modal-title" id="leave-title">Leave this room?</h2>
+      <p class="modal-message">Your songs and votes stay in the queue.</p>
+      <div class="modal-actions">
+        <button id="btn-stay-room" class="btn-secondary">Stay</button>
+        <button id="btn-leave-room" class="btn-primary btn-danger">Leave</button>
       </div>
     </div>
   </div>
 
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script type="module" src="js/participant.js?v=7"></script>
+  <script type="module" src="js/participant.js?v=8"></script>
 </body>
 </html>

@@ -3,266 +3,50 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Votify — Crowd-Controlled Music</title>
-  <meta name="description" content="Votify lets your crowd vote on the music. Join a room or host your own." />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎧</text></svg>" />
+  <meta name="theme-color" content="#4a231b" />
+  <title>Votify</title>
+  <meta name="description" content="Votify lets everyone in the room vote on the music. Join a room or host your own." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='48' fill='%2321100d'/><circle cx='50' cy='50' r='19' fill='%23c96f4a'/><circle cx='50' cy='50' r='4' fill='%23f0dfc6'/></svg>" />
+  <style>html { background: #4a231b; } @view-transition { navigation: auto; }</style>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" />
   <link rel="stylesheet" href="/css/global.css" />
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      font-family: 'Inter', sans-serif;
-      background: #0a0a0f;
-      color: #f1f5f9;
-      overflow: hidden;
-    }
-
-    /* ── Backgrounds ── */
-    .bg-grid {
-      position: fixed; inset: 0; z-index: 0;
-      background-image:
-        linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
-      background-size: 40px 40px;
-      pointer-events: none;
-    }
-    .orb {
-      position: fixed; border-radius: 50%;
-      filter: blur(80px); opacity: 0.18; pointer-events: none; z-index: 0;
-    }
-    .orb-1 { width: 500px; height: 500px; background: #7c3aed; top: -150px; left: -150px; }
-    .orb-2 { width: 400px; height: 400px; background: #0891b2; bottom: -100px; right: -100px; }
-
-    /* ── Layout ── */
-    .page {
-      position: relative; z-index: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 52px;
-      padding: 24px 20px;
-      width: 100%;
-      max-width: 720px;
-    }
-
-    /* ── Brand ── */
-    .brand {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-      text-align: center;
-    }
-    .brand-logo {
-      font-size: 3.5rem;
-      animation: float 3.5s ease-in-out infinite;
-    }
-    @keyframes float {
-      0%, 100% { transform: translateY(0px); }
-      50%       { transform: translateY(-10px); }
-    }
-    .brand-name {
-      font-size: clamp(2.8rem, 7vw, 4rem);
-      font-weight: 900;
-      letter-spacing: -0.04em;
-      line-height: 1;
-      background: linear-gradient(120deg, #a78bfa 10%, #38bdf8 55%, #a78bfa 100%);
-      background-size: 200% 100%;
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-      animation: shimmer 5s linear infinite;
-    }
-    @keyframes shimmer {
-      0%   { background-position: 100% 0; }
-      100% { background-position: -100% 0; }
-    }
-    .brand-tagline {
-      font-size: 1rem;
-      color: #94a3b8;
-      max-width: 340px;
-      line-height: 1.65;
-      font-weight: 400;
-    }
-
-    /* ── Options Container ── */
-    .options-box {
-      width: 100%;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 24px;
-      padding: 8px;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .option-card {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 14px;
-      padding: 28px 26px;
-      border-radius: 18px;
-      text-decoration: none;
-      color: inherit;
-      border: 1px solid transparent;
-      background: rgba(255,255,255,0.03);
-      cursor: pointer;
-      transition: background 0.22s ease, border-color 0.22s ease, transform 0.18s ease, box-shadow 0.22s ease;
-      position: relative;
-      overflow: hidden;
-    }
-    .option-card::after {
-      content: '';
-      position: absolute;
-      inset: 0; border-radius: inherit;
-      opacity: 0;
-      transition: opacity 0.22s ease;
-    }
-    .option-card.join::after {
-      background: linear-gradient(135deg, rgba(6,182,212,0.1) 0%, rgba(56,189,248,0.05) 100%);
-    }
-    .option-card.host::after {
-      background: linear-gradient(135deg, rgba(124,58,237,0.12) 0%, rgba(167,139,250,0.06) 100%);
-    }
-    .option-card:hover {
-      transform: translateY(-3px);
-      border-color: rgba(255,255,255,0.12);
-    }
-    .option-card:hover::after { opacity: 1; }
-    .option-card.join:hover  { box-shadow: 0 8px 32px rgba(6,182,212,0.15); border-color: rgba(6,182,212,0.3); }
-    .option-card.host:hover  { box-shadow: 0 8px 32px rgba(124,58,237,0.2); border-color: rgba(124,58,237,0.35); }
-    .option-card:active      { transform: translateY(-1px); }
-
-    .option-icon {
-      font-size: 2rem;
-      width: 52px; height: 52px;
-      display: flex; align-items: center; justify-content: center;
-      border-radius: 14px;
-      position: relative; z-index: 1;
-    }
-    .join .option-icon  { background: rgba(6,182,212,0.12); }
-    .host .option-icon  { background: rgba(124,58,237,0.15); }
-
-    .option-body { position: relative; z-index: 1; }
-    .option-title {
-      font-size: 1.05rem;
-      font-weight: 800;
-      margin-bottom: 6px;
-      letter-spacing: -0.01em;
-    }
-    .option-desc {
-      font-size: 0.8rem;
-      color: #94a3b8;
-      line-height: 1.55;
-    }
-
-    .option-cta {
-      position: relative; z-index: 1;
-      margin-top: auto;
-      font-size: 0.82rem;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      gap: 5px;
-      transition: gap 0.18s ease;
-    }
-    .join .option-cta  { color: #38bdf8; }
-    .host .option-cta  { color: #a78bfa; }
-    .option-card:hover .option-cta { gap: 10px; }
-
-    /* ── Divider in middle ── */
-    .options-divider {
-      position: absolute;
-      top: 50%; left: 50%;
-      transform: translate(-50%, -50%);
-      width: 1px;
-      height: 60%;
-      background: linear-gradient(to bottom, transparent, rgba(255,255,255,0.08), transparent);
-    }
-
-    /* ── Footer ── */
-    .footer {
-      font-size: 0.75rem;
-      color: #475569;
-      text-align: center;
-    }
-    .footer span { color: #64748b; }
-
-    /* ── Mobile ── */
-    @media (max-width: 520px) {
-      .options-box {
-        grid-template-columns: 1fr;
-        gap: 6px;
-        padding: 6px;
-      }
-      .options-divider { display: none; }
-      .option-card { padding: 22px 20px; }
-    }
-  </style>
+  <link rel="stylesheet" href="/css/index.css" />
 </head>
 <body>
-  <div class="bg-grid"></div>
-  <div class="orb orb-1"></div>
-  <div class="orb orb-2"></div>
-
-  <div class="page">
-
-    <!-- Brand -->
-    <div class="brand">
-      <div class="brand-logo">🎧</div>
-      <h1 class="brand-name">Votify</h1>
-      <p class="brand-tagline">Your crowd controls the music. Everyone votes, the best songs rise to the top.</p>
+  <main class="landing">
+    <div class="landing-copy">
+      <h1>Votify</h1>
+      <p class="tagline">Everyone votes. The best songs play next.</p>
+      <nav class="options">
+        <a href="join.html" class="option-card join" id="btn-join">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>
+          <span class="option-title">Join a room</span>
+          <span class="option-desc">Enter a room code, add songs and vote from your phone.</span>
+        </a>
+        <a href="auth.html" class="option-card host" id="btn-host">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16.5V20"/></svg>
+          <span class="option-title">Host a room</span>
+          <span class="option-desc">Play the queue on your screen and let the room choose.</span>
+        </a>
+      </nav>
+      <p class="footnote">Free to join. Only hosts need an account.</p>
     </div>
-
-    <!-- Options -->
-    <div class="options-box" style="position:relative;">
-      <div class="options-divider"></div>
-
-      <!-- Join Room -->
-      <a href="join.html" class="option-card join" id="btn-join">
-        <div class="option-icon">📱</div>
-        <div class="option-body">
-          <div class="option-title">Join a Room</div>
-          <div class="option-desc">Enter a room code, vote on songs, and control the vibe from your phone.</div>
-        </div>
-        <div class="option-cta">Join now <span>→</span></div>
-      </a>
-
-      <!-- Host a Room -->
-      <a href="auth.html" class="option-card host" id="btn-host">
-        <div class="option-icon">🖥️</div>
-        <div class="option-body">
-          <div class="option-title">Host a Room</div>
-          <div class="option-desc">Start your own session, share a code, and let the crowd take over the queue.</div>
-        </div>
-        <div class="option-cta">Start hosting <span>→</span></div>
-      </a>
-    </div>
-
-    <p class="footer">Free to join &nbsp;·&nbsp; <span>No account needed to participate</span></p>
-  </div>
+    <div class="vinyl-window" aria-hidden="true"><div class="vinyl spinning"></div><div class="glass"></div></div>
+  </main>
 
   <script type="module">
-    // If already logged in as a host, redirect "Host" card directly to dashboard
+    // Signed-in hosts go straight to their dashboard
     try {
       const { getSession, getProfile, isProfileComplete } = await import('/js/auth.js');
       const session = await getSession();
       if (session) {
         const profile = await getProfile(session.user.id);
         if (profile && isProfileComplete(profile)) {
-          document.getElementById('btn-host').href = 'home.html';
-          document.getElementById('btn-host').querySelector('.option-desc').textContent =
-            'Welcome back! Jump into your dashboard.';
+          const host = document.getElementById('btn-host');
+          host.href = 'home.html';
+          host.querySelector('.option-desc').textContent = 'Welcome back. Go to your dashboard.';
         }
       }
     } catch (_) { /* non-critical */ }

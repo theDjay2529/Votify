@@ -1,21 +1,12 @@
 import { requireAuth, getProfile, signOut } from './auth.js';
 import { createRoom, getActiveRoom, getPausedRooms, deleteRoom } from './rooms.js';
+import { escapeHtml, showToast } from './ui.js';
 
 // ── Auth Guard ────────────────────────────────────────────────
 const session = await requireAuth();
 if (!session) throw new Error('Not authenticated');
 
 const user = session.user;
-
-// ── Toast ─────────────────────────────────────────────────────
-const toastContainer = document.getElementById('toast-container');
-function showToast(msg, type = 'info') {
-  const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.textContent = msg;
-  toastContainer.appendChild(t);
-  setTimeout(() => { t.classList.add('toast-exit'); setTimeout(() => t.remove(), 300); }, 3500);
-}
 
 // ── Confirm Dialog ────────────────────────────────────────────
 function confirmDialog(title, message) {
@@ -43,7 +34,7 @@ const profile = await getProfile(user.id);
 // Use profile username; fall back to Google display name; never use raw email.
 const displayName = profile?.username || user.user_metadata?.full_name?.split(' ')[0] || 'Host';
 document.getElementById('home-username').textContent = `@${displayName}`;
-document.getElementById('home-greeting').textContent = `Welcome back, ${displayName} 👋`;
+document.getElementById('home-greeting').textContent = `Welcome back, ${displayName}`;
 
 // ── Sign Out ──────────────────────────────────────────────────
 document.getElementById('btn-signout').addEventListener('click', signOut);
@@ -104,14 +95,14 @@ async function loadPausedRooms() {
   list.innerHTML = rooms.map(r => `
     <div class="recent-room-item glass-card" data-room-id="${r.id}" data-room-code="${r.code}" data-room-name="${escapeHtml(r.name)}">
       <div class="recent-room-info">
-        <span class="recent-room-mode-badge" style="background:rgba(124,58,237,0.2);color:#a78bfa;border:1px solid rgba(124,58,237,0.3);">⏸️ Paused</span>
+        <span class="recent-room-mode-badge">Paused</span>
         <div class="recent-room-name">${escapeHtml(r.name)}</div>
         <div class="recent-room-meta">
           <code class="room-code-chip">${r.code}</code>
           <span class="recent-room-date">${formatDate(r.created_at)}</span>
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-shrink:0;">
+      <div class="recent-room-actions">
         <a href="host.html?room=${r.code}" class="btn-primary btn-sm">Rejoin</a>
         <button class="btn-secondary btn-sm btn-danger-outline btn-close-paused" data-room-id="${r.id}" data-room-name="${escapeHtml(r.name)}">Close</button>
       </div>
@@ -140,9 +131,7 @@ let selectedMode = null;
 
 function openCreateModal(mode) {
   selectedMode = mode;
-  const icons = { queue: '🖥️', listen_together: '🔊' };
-  const titles = { queue: 'Start a Queue Room', listen_together: 'Start a Listen Together Room' };
-  document.getElementById('modal-icon').textContent = icons[mode];
+  const titles = { queue: 'Start a queue room', listen_together: 'Start a Listen Together room' };
   document.getElementById('modal-title').textContent = titles[mode];
   document.getElementById('create-room-modal').classList.remove('hidden');
   document.getElementById('create-room-modal').classList.add('visible');
@@ -197,7 +186,7 @@ document.getElementById('create-room-form').addEventListener('submit', async (e)
     return;
   }
   if (pinEnabled && (!pin || pin.length < 4)) {
-    errEl.textContent = 'PIN must be at least 4 digits.';
+    errEl.textContent = 'PIN must be 4 to 8 digits.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -216,19 +205,11 @@ document.getElementById('create-room-form').addEventListener('submit', async (e)
     errEl.textContent = err.message || 'Failed to create room. Please try again.';
     errEl.classList.remove('hidden');
     btn.disabled = false;
-    btn.textContent = 'Create Room';
+    btn.textContent = 'Create room';
   }
 });
 
 // ── Utilities ─────────────────────────────────────────────────
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function formatDate(iso) {
   return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }

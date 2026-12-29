@@ -1,11 +1,12 @@
 /* ============================================================
-   🎧 VOTIFY — Host Screen Logic (V2)
+   VOTIFY: Host Screen Logic (V2)
    YouTube Player + Room Scoping + Presence Broadcasting
    ============================================================ */
 
 import { supabase } from './supabase-config.js';
 import { requireAuth, getProfile } from './auth.js';
-import { getRoomForHost, pauseRoom, activateRoom, getRoomParticipants, kickParticipant, getBannedParticipants, unbanParticipant } from './rooms.js';
+import { getRoomForHost, pauseRoom, activateRoom, getRoomParticipants, kickParticipant, getBannedParticipants, unbanParticipant, claimHosting, getHostInstance, getRoomPin } from './rooms.js';
+import { escapeHtml, thumbImg, netScore, sortQueue, showToast, searchSkeleton, searchYouTube, updateList, swapText, ICONS } from './ui.js';
 
 // ── State ──
 let player = null;
@@ -17,7 +18,8 @@ let roomCode = null;
 let roomData = null;
 let syncChannel = null;
 let presenceCount = 0;
-let isPinVisible = false;
+let participantsRun = 0;
+let isAdvancing = false; // a finished or skipped song is being replaced
 let hostIdentity = null;
 let syncInterval = null;
 const hostInstanceId = crypto.randomUUID();
@@ -30,10 +32,10 @@ const nowPlayingSection  = document.getElementById('now-playing-section');
 const nowPlayingTitle    = document.getElementById('now-playing-title');
 const idleState          = document.getElementById('idle-state');
 const queueList          = document.getElementById('queue-list');
-const queueEmpty         = document.getElementById('queue-empty');
 const statQueue          = document.getElementById('stat-queue');
 const statPlayed         = document.getElementById('stat-played');
-const toastContainer     = document.getElementById('toast-container');
+const nowPlayingBy       = document.getElementById('now-playing-by');
+const vinyl              = document.getElementById('vinyl');
 const reconnectBanner    = document.getElementById('reconnect-banner');
 const pBadge             = document.getElementById('p-badge');
 const participantsList   = document.getElementById('participants-list');
@@ -56,19 +58,20 @@ async function init() {
   }
 
   roomData = await getRoomForHost(roomCode);
-  if (!roomData) {
+  if (!roomData || roomData.host_id !== hostIdentity) {
     showToast('Room not found or you are not the host.', 'error');
     setTimeout(() => window.location.replace('home.html'), 2000);
     return;
   }
 
   // 3. Update UI with Room Data
-  document.getElementById('display-room-name').textContent = roomData.name;
+  setupRoomName(roomData.name);
   document.getElementById('display-room-code').textContent = roomData.code;
+  fitRoomCode();
+  document.fonts?.load('500 40px Newsreader').then(fitRoomCode, () => {});
   
   if (roomData.has_pin) {
-    document.getElementById('pin-reveal-row')?.classList.remove('hidden');
-    document.getElementById('display-room-pin').textContent = 'PIN is set';
+    document.getElementById('btn-toggle-pin').classList.remove('hidden');
   }
 
   // 4. QR Code
@@ -92,9 +95,6 @@ async function init() {
 
   // 9. Realtime & Presence
   setupRealtime();
-
-  // 10. Visualizer
-  initVisualizer();
 }
 
 async function setupHostSearch() {
@@ -118,22 +118,12 @@ async function setupHostSearch() {
         try {
           spinner?.classList.remove('hidden');
           results.classList.remove('hidden');
-          resultsList.innerHTML = `
-            ${[1,2,3].map(() => `
-              <div class="result-skeleton" style="display:flex; gap:16px; margin-bottom:8px;">
-                <div class="skeleton skeleton-thumb" style="width:100px; height:56px; border-radius:8px;"></div>
-                <div class="skeleton-info" style="flex:1;">
-                  <div class="skeleton skeleton-text" style="height:14px; margin-bottom:8px;"></div>
-                  <div class="skeleton skeleton-text short" style="height:14px; width:60%;"></div>
-                </div>
-              </div>
-            `).join('')}
-          `;
-          const songs = await searchYouTube(q);
+          resultsList.innerHTML = searchSkeleton(3);
+          const songs = await searchYouTube(q, 5);
           renderHostSearchResults(songs);
         } catch (err) {
           console.error('Host search error:', err);
-          resultsList.innerHTML = '<p style="text-align:center;color:var(--text-muted);">Search failed</p>';
+          resultsList.innerHTML = '<p class="results-note">Search is down right now. Try again in a moment.</p>';
         } finally {
           spinner?.classList.add('hidden');
         }
@@ -158,38 +148,25 @@ function renderHostSearchResults(songs) {
   const results = document.getElementById('host-search-results');
   const resultsList = document.getElementById('host-results-list');
   if (!songs.length) { 
-    resultsList.innerHTML = '<p style="text-align:center;color:var(--text-muted);padding:var(--space-md);">No results found</p>'; 
+    resultsList.innerHTML = '<p class="results-note">No results found</p>';
     return; 
   }
   results.classList.remove('hidden');
-  resultsList.innerHTML = songs.map(r => {
-    const thumbnailUrl = r.thumbnail_url || (r.youtube_id ? `https://i.ytimg.com/vi/${r.youtube_id}/mqdefault.jpg` : '');
-    const fallbackId = escapeAttr(r.youtube_id || '');
-    return `
-      <div class="result-card glass-card-hover host-search-item"
-           style="display:flex; align-items:center; gap:16px; padding:12px; cursor:pointer; border-radius:12px; margin-bottom:8px; border:1px solid rgba(255,255,255,0.06); background:rgba(255,255,255,0.03); transition:all 0.2s;"
-           data-ytid="${r.youtube_id}"
-           data-title="${escapeAttr(r.title)}"
-           data-thumb="${escapeAttr(thumbnailUrl)}">
-        <img class="result-thumb" src="${escapeAttr(thumbnailUrl)}" alt="" loading="lazy" style="width:100px; height:56px; border-radius:8px; object-fit:cover; flex-shrink:0;" onerror="if('${fallbackId}' && this.src.indexOf('https://i.ytimg.com/vi/${fallbackId}/mqdefault.jpg') === -1) { this.src='https://i.ytimg.com/vi/${fallbackId}/mqdefault.jpg'; } else { this.style.display='none'; }" />
-        <div class="result-info" style="flex:1; min-width:0;">
-          <div class="result-title" style="font-size:0.9rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(r.title)}</div>
-          <div class="result-author" style="font-size:0.75rem; color:var(--text-muted);">${escapeHtml(r.author || '')}</div>
-        </div>
-      <div class="result-add-icon" style="font-size:1.3rem; flex-shrink:0; width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:50%; background:rgba(168,85,247,0.15); transition:all 0.2s;">➕</div>
-    </div>
-  `; }).join('');
+  resultsList.innerHTML = songs.map(r => `
+    <button type="button" class="result-card host-search-item"
+            data-ytid="${escapeHtml(r.youtube_id)}"
+            data-title="${escapeHtml(r.title)}"
+            data-thumb="${escapeHtml(r.thumbnail_url)}">
+      ${thumbImg(r, 'result-thumb')}
+      <span class="result-info">
+        <span class="result-title">${escapeHtml(r.title)}</span>
+        <span class="result-author">${escapeHtml(r.author)}</span>
+      </span>
+      <span class="result-add-icon">${ICONS.plus}</span>
+    </button>
+  `).join('');
 
   resultsList.querySelectorAll('.host-search-item').forEach(item => {
-    item.addEventListener('mouseover', () => {
-      item.style.background = 'rgba(255,255,255,0.1)';
-      item.querySelector('.result-add-icon').style.background = 'var(--accent-primary)';
-    });
-    item.addEventListener('mouseout', () => {
-      item.style.background = 'rgba(255,255,255,0.03)';
-      item.querySelector('.result-add-icon').style.background = 'rgba(168,85,247,0.15)';
-    });
-
     item.addEventListener('click', async () => {
       const { ytid, title, thumb } = item.dataset;
       try {
@@ -215,120 +192,76 @@ function renderHostSearchResults(songs) {
   });
 }
 
-// Helper for host search
-async function searchYouTube(query) {
-  // Simple fetch wrapper mirroring participant.js search logic
-  // Since we're in host.js, we'll re-implement or move this later to a shared module
-  const PIPED_INSTANCES = ['https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks'];
-  for (const instance of PIPED_INSTANCES) {
-    try {
-      const res = await fetch(`${instance}/search?q=${encodeURIComponent(query)}&filter=videos`, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) continue;
-      const data = await res.json();
-      return data.items.filter(v => v.type === 'stream').slice(0, 5).map(v => {
-        const youtubeId = extractYoutubeId(v.url) || v.videoId;
-        return {
-          youtube_id: youtubeId,
-          title: v.title,
-          thumbnail_url: v.thumbnail || `https://i.ytimg.com/vi/${youtubeId}/mqdefault.jpg`,
-        };
-      });
-    } catch { continue; }
-  }
-  return [];
+// Shows the room name. One that is too long for the card moves past like a sign.
+function setupRoomName(name) {
+  const label = document.getElementById('display-room-name');
+  const row = document.getElementById('join-room');
+  const track = label.parentElement;
+  label.textContent = name;
+  row.title = name;
+
+  const fit = () => {
+    const width = label.getBoundingClientRect().width;
+    const moving = width > row.clientWidth;
+    if (moving === row.classList.contains('moving')) return;
+    row.classList.toggle('moving', moving);
+    track.querySelector('[aria-hidden]')?.remove();
+    if (!moving) return;
+    const copy = label.cloneNode(true); // follows behind, so the loop has no gap
+    copy.removeAttribute('id');
+    copy.setAttribute('aria-hidden', 'true');
+    track.append(copy);
+    track.style.animationDuration = `${Math.max(6, width / 45)}s`;
+  };
+  new ResizeObserver(fit).observe(row);
+  new ResizeObserver(fit).observe(label); // the font can arrive late
 }
 
-function extractYoutubeId(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  const match = raw.match(/(?:v=|youtu\.be\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/);
-  if (match?.[1]) return match[1];
-  const candidate = raw.split(/[?&]/)[0].split('/').pop();
-  return candidate && /^[A-Za-z0-9_-]{11}$/.test(candidate) ? candidate : '';
+// Codes with wide letters, such as W, shrink to fit the join card
+function fitRoomCode() {
+  const el = document.getElementById('display-room-code');
+  el.style.setProperty('--fit', 1);
+  const text = document.createRange();
+  text.selectNodeContents(el);
+  const room = el.clientWidth / text.getBoundingClientRect().width;
+  if (room < 1) el.style.setProperty('--fit', (room * 0.98).toFixed(3));
 }
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-function getQueueThumbnail(song) {
-  const thumb = String(song.thumbnail_url || '').trim();
-  if (thumb && /^https?:\/\//.test(thumb)) {
-    return thumb;
-  }
-  const videoId = extractYoutubeId(String(song.youtube_id || '').trim());
-  if (videoId) {
-    return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
-  }
-  return '';
-}
-
-function escapeAttr(str) {
-  return String(str || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-// Removed WebRTC Audio Functions
 
 // ── QR Code ──────────────────────────────────────────────────
 function generateQRCode() {
   const qrContainer = document.getElementById('qr-code');
-  const qrUrlEl     = document.getElementById('qr-url');
-  const baseUrl     = import.meta.env.VITE_DEPLOYED_URL || window.location.origin;
+  const baseUrl     = (import.meta.env.VITE_DEPLOYED_URL || window.location.origin).replace(/\/+$/, '');
   const joinUrl     = `${baseUrl}/join.html?room=${roomCode}`;
-  const displayUrl  = joinUrl.replace(/^https?:\/\//, '');
 
-  // ── URL Display + Click-to-Copy ──
-  qrUrlEl.textContent = displayUrl;
-  qrUrlEl.style.cursor = 'pointer';
-  qrUrlEl.title = 'Click to copy link';
-  qrUrlEl.addEventListener('click', () => {
-    navigator.clipboard.writeText(joinUrl).then(() => {
-      const prev = qrUrlEl.textContent;
-      qrUrlEl.textContent = '✅ Copied!';
-      qrUrlEl.style.color = '#86efac';
-      setTimeout(() => {
-        qrUrlEl.textContent = prev;
-        qrUrlEl.style.color = '';
-      }, 2000);
-    });
+  const copyBtn = document.getElementById('btn-copy-link');
+  copyBtn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      swapText(copyBtn, 'Copied');
+      setTimeout(() => swapText(copyBtn, 'Copy link'), 1800);
+    } catch {
+      showToast(joinUrl, 'info'); // copying is blocked, so show it instead
+    }
   });
 
-  // ── QR Code — use Google Charts API (instant, no library dependency) ──
+  // ── QR Code: drawn here, with a web service as the backup ──
+  const size = 360; // drawn large, then scaled down by the stylesheet
   qrContainer.innerHTML = '';
-  const size = 180;
+  if (typeof QRCode !== 'undefined') {
+    new QRCode(qrContainer, {
+      text: joinUrl,
+      width: size,
+      height: size,
+      colorDark: '#21100d',
+      colorLight: '#f0dfc6',
+      correctLevel: QRCode.CorrectLevel.M,
+    });
+    return;
+  }
   const img = document.createElement('img');
-  img.width  = size;
-  img.height = size;
-  img.alt    = 'QR Code';
-  img.style.cssText = `
-    border-radius: 8px;
-    display: block;
-    background: #fff;
-    padding: 8px;
-    box-sizing: border-box;
-  `;
-  img.src = `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(joinUrl)}&bgcolor=ffffff&color=0a0a0f&margin=1`;
-  img.onerror = () => {
-    // Fallback to QRCode.js library if the API fails (offline scenarios)
-    img.remove();
-    if (typeof QRCode !== 'undefined') {
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'background:#fff;padding:8px;border-radius:8px;display:inline-block;';
-      qrContainer.appendChild(wrapper);
-      new QRCode(wrapper, {
-        text: joinUrl,
-        width: size - 16,
-        height: size - 16,
-        colorDark: '#0a0a0f',
-        colorLight: '#ffffff',
-        correctLevel: QRCode.CorrectLevel.M,
-      });
-    } else {
-      qrContainer.innerHTML = `<p style="color:var(--text-muted);font-size:0.75rem;padding:8px;text-align:center;">QR unavailable</p>`;
-    }
-  };
+  img.alt = 'QR code to join this room';
+  img.src = `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(joinUrl)}&bgcolor=f0dfc6&color=21100d&margin=0`;
+  img.onerror = () => { qrContainer.innerHTML = '<p class="results-note">QR unavailable</p>'; };
   qrContainer.appendChild(img);
 }
 
@@ -363,6 +296,8 @@ function onPlayerStateChange(event) {
   if (event.data === YT.PlayerState.ENDED) {
     markCurrentAsPlayed();
   }
+  // The record behind the glass turns only while music is playing
+  vinyl.classList.toggle('spinning', event.data === YT.PlayerState.PLAYING);
   // Broadcast playback state on any play/pause/buffer change
   broadcastPlaybackState();
 }
@@ -378,20 +313,17 @@ async function playNextSong() {
   if (!isPlayerReady) return;
 
   try {
-    // Fetch top song by Net Score (upvotes - downvotes)
+    // Play the song at the top of the list everyone sees
     const { data, error } = await supabase
       .from('queue')
       .select('*')
       .eq('room_id', roomData.id)
-      .eq('played', false)
-      .order('upvotes', { ascending: false }) // We'll add net_score column in Phase 2 or use raw logic
-      .order('created_at', { ascending: true })
-      .limit(1);
+      .eq('played', false);
 
     if (error) throw error;
 
     if (data && data.length > 0) {
-      const song = data[0];
+      const song = sortQueue(data)[0];
       currentSong = song;
       currentSongUpdatedAt = Date.now();
 
@@ -399,7 +331,8 @@ async function playNextSong() {
       nowPlayingSection.classList.add('active');
       idleState.classList.add('hidden');
       document.getElementById('now-playing-badge').classList.remove('hidden');
-      nowPlayingTitle.textContent = song.title;
+      swapText(nowPlayingTitle, song.title);
+      swapText(nowPlayingBy, `Added by ${song.added_by || 'Unknown'}`);
 
       player.loadVideoById(song.youtube_id);
       await broadcastState();
@@ -410,6 +343,9 @@ async function playNextSong() {
       nowPlayingSection.classList.remove('active');
       idleState.classList.remove('hidden');
       document.getElementById('now-playing-badge').classList.add('hidden');
+      swapText(nowPlayingTitle, 'Nothing playing yet');
+      swapText(nowPlayingBy, 'Songs start as soon as someone adds one');
+      vinyl.classList.remove('spinning');
       if (player?.stopVideo) player.stopVideo();
       await broadcastState();
       await refreshQueue();
@@ -420,13 +356,17 @@ async function playNextSong() {
 }
 
 async function markCurrentAsPlayed() {
-  if (!currentSong) return;
+  // Skip votes arrive twice (broadcast and database), so only act on the first
+  if (!currentSong || isAdvancing) return;
+  isAdvancing = true;
   try {
-    await supabase.from('queue').update({ played: true }).eq('id', currentSong.id);
+    const { error } = await supabase.from('queue').update({ played: true }).eq('id', currentSong.id);
+    if (error) throw error;
     currentSong = null;
     await refreshPlayedCount();
-    setTimeout(playNextSong, 1000);
+    setTimeout(() => { isAdvancing = false; playNextSong(); }, 1000);
   } catch (err) {
+    isAdvancing = false;
     showToast('Failed to update queue', 'error');
   }
 }
@@ -438,18 +378,10 @@ async function refreshQueue() {
       .from('queue')
       .select('*')
       .eq('room_id', roomData.id)
-      .eq('played', false)
-      .order('upvotes', { ascending: false })
-      .order('created_at', { ascending: true });
+      .eq('played', false);
 
     if (error) throw error;
-    queue = data || [];
-    queue.sort((a, b) => {
-      const netA = (a.upvotes || 0) - (a.downvotes || 0);
-      const netB = (b.upvotes || 0) - (b.downvotes || 0);
-      if (netB !== netA) return netB - netA;
-      return new Date(a.created_at) - new Date(b.created_at);
-    });
+    queue = sortQueue(data || []);
     renderQueueList();
   } catch (err) {
     console.error(err);
@@ -461,31 +393,30 @@ function renderQueueList() {
   if (statQueue) statQueue.textContent = upNext.length;
 
   if (upNext.length === 0) {
-    queueEmpty.classList.remove('hidden');
-    queueList.querySelectorAll('.queue-song').forEach(el => el.remove());
+    queueList.innerHTML = `
+      <div class="queue-empty">
+        <p>No songs in the queue yet</p>
+        <p class="queue-empty-hint">They appear here as people add them</p>
+      </div>`;
     return;
   }
 
-  queueEmpty.classList.add('hidden');
-
-  queueList.innerHTML = upNext.map((song, i) => {
-    const score = (song.upvotes || 0) - (song.downvotes || 0);
+  updateList(queueList, upNext.map((song, i) => {
+    const score = netScore(song);
     const scoreClass = score > 0 ? 'pos' : score < 0 ? 'neg' : 'neutral';
-    const rankClass = i === 0 ? 'top-1' : i === 1 ? 'top-2' : i === 2 ? 'top-3' : '';
-    const thumb = getQueueThumbnail(song);
-    const fallbackId = escapeAttr(song.youtube_id || '');
     return `
-      <div class="queue-song glass-card" data-id="${song.id}">
-        <span class="queue-song-rank ${rankClass}">${i + 1}</span>
-        <img class="queue-song-thumb" src="${escapeAttr(thumb)}" alt="" loading="lazy" onerror="if(this.dataset.fallback !== 'true' && '${fallbackId}') { this.src='https://i.ytimg.com/vi/${fallbackId}/mqdefault.jpg'; this.dataset.fallback='true'; } else { this.style.display='none'; }" />
+      <div class="queue-song" data-id="${song.id}">
+        <span class="queue-song-rank">${i + 1}</span>
+        ${thumbImg(song, 'queue-song-thumb')}
         <div class="queue-song-info">
           <div class="queue-song-title">${escapeHtml(song.title)}</div>
+          <div class="queue-song-by">${escapeHtml(song.added_by || 'Unknown')}</div>
         </div>
-        <div class="queue-song-score ${scoreClass}">${score > 0 ? '+' : ''}${score}</div>
-        <button class="btn-delete-track" data-id="${song.id}" title="Remove">✕</button>
+        <div class="queue-song-score ${scoreClass}">${score}</div>
+        <button class="btn-delete-track" data-id="${song.id}" title="Remove song" aria-label="Remove song">${ICONS.close}</button>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   queueList.querySelectorAll('.btn-delete-track').forEach(btn => {
     btn.addEventListener('click', async (e) => {
@@ -530,21 +461,16 @@ async function refreshHistory() {
     historyList.innerHTML = '<div class="queue-empty"><p>No songs played yet</p></div>';
     return;
   }
-  historyList.innerHTML = songs.map((song, i) => {
-    const thumb = getQueueThumbnail(song);
-    const fallbackId = escapeAttr(song.youtube_id || '');
-    return `
-      <div class="queue-song glass-card" style="opacity:0.65;">
-        <span class="queue-song-rank" style="color:var(--text-muted);">${i + 1}</span>
-        <img class="queue-song-thumb" src="${escapeAttr(thumb)}" alt="" loading="lazy" onerror="if(this.dataset.fallback !== 'true' && '${fallbackId}') { this.src='https://i.ytimg.com/vi/${fallbackId}/mqdefault.jpg'; this.dataset.fallback='true'; } else { this.style.display='none'; }" />
-        <div class="queue-song-info">
-          <div class="queue-song-title">${escapeHtml(song.title)}</div>
-          <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;">Added by ${escapeHtml(song.added_by || 'Unknown')}</div>
-        </div>
-        <span style="font-size:0.75rem;color:var(--text-muted);">Played</span>
+  updateList(historyList, songs.map((song, i) => `
+    <div class="queue-song played" data-id="${song.id}">
+      <span class="queue-song-rank">${i + 1}</span>
+      ${thumbImg(song, 'queue-song-thumb')}
+      <div class="queue-song-info">
+        <div class="queue-song-title">${escapeHtml(song.title)}</div>
+        <div class="queue-song-by">Added by ${escapeHtml(song.added_by || 'Unknown')}</div>
       </div>
-    `;
-  }).join('');
+    </div>
+  `).join(''));
 }
 
 // ── Realtime & Presence ──────────────────────────────────────
@@ -577,7 +503,9 @@ function setupRealtime() {
     })
     .on('broadcast', { event: 'host_takeover' }, async (payload) => {
       const incomingId = payload.payload?.instanceId;
-      if (incomingId && incomingId !== hostInstanceId) {
+      if (!incomingId || incomingId === hostInstanceId) return;
+      // Anyone in the room can send a message, so check it with the database
+      if (await getHostInstance(roomData.id) === incomingId) {
         await handleRemoteHostTakeover();
       }
     })
@@ -602,6 +530,8 @@ function setupRealtime() {
 
         const cancelled = await checkForExistingHostSession();
         if (cancelled) return;
+        if (hostTakeoverActive) return;
+        await claimHosting(roomData.id, hostInstanceId).catch(err => console.warn('[Votify] Could not claim hosting:', err));
         await broadcastState();
         await broadcastRoomStatus(roomData.status);
       } else {
@@ -609,22 +539,9 @@ function setupRealtime() {
       }
     });
 
-  // Fallback broadcast listener for skip votes
-  syncChannel.on('broadcast', { event: 'skip_update' }, async () => {
-    const { count } = await supabase
-      .from('skip_votes')
-      .select('*', { count: 'exact', head: true })
-      .eq('room_id', roomData.id)
-      .eq('queue_item_id', currentSong?.id);
-    
-    const threshold = Math.ceil(presenceCount / 2);
-    if (count >= threshold && currentSong) {
-      showToast('Skip threshold reached!', 'info');
-      markCurrentAsPlayed();
-    }
-  });
+  // Skip votes arrive as a message and as a database change. Either one is enough.
+  syncChannel.on('broadcast', { event: 'skip_update' }, checkSkipVotes);
 
-  // Skip Votes Listener
   supabase
     .channel(`skips-${roomData.id}`)
     .on('postgres_changes', {
@@ -632,19 +549,7 @@ function setupRealtime() {
       schema: 'public',
       table: 'skip_votes',
       filter: `room_id=eq.${roomData.id}`
-    }, async () => {
-      const { count } = await supabase
-        .from('skip_votes')
-        .select('*', { count: 'exact', head: true })
-        .eq('room_id', roomData.id)
-        .eq('queue_item_id', currentSong?.id);
-      
-      const threshold = Math.ceil(presenceCount / 2);
-      if (count >= threshold && currentSong) {
-        showToast('Skip threshold reached! ⏭️', 'info');
-        markCurrentAsPlayed();
-      }
-    })
+    }, checkSkipVotes)
     .subscribe();
 
   // Sync loop for Listen Together mode (Silent Disco)
@@ -653,6 +558,22 @@ function setupRealtime() {
     syncInterval = setInterval(() => {
       broadcastPlaybackState();
     }, 1000); // Sync every 1 second
+  }
+}
+
+async function checkSkipVotes() {
+  if (!currentSong) return;
+  const songId = currentSong.id;
+  const { count } = await supabase
+    .from('skip_votes')
+    .select('id', { count: 'exact', head: true })
+    .eq('room_id', roomData.id)
+    .eq('queue_item_id', songId);
+
+  const threshold = Math.ceil(presenceCount / 2);
+  if (count >= threshold && currentSong?.id === songId && !isAdvancing) {
+    showToast('Enough votes to skip', 'info');
+    markCurrentAsPlayed();
   }
 }
 
@@ -678,7 +599,7 @@ async function checkForExistingHostSession() {
   const state = syncChannel.presenceState();
   const activeHosts = Object.values(state)
     .flat()
-    .filter(entry => entry.isHost === true);
+    .filter(entry => entry.isHost === true && entry.instanceId !== hostInstanceId); // not this screen itself
 
   if (activeHosts.length === 0) return false;
 
@@ -693,6 +614,7 @@ async function checkForExistingHostSession() {
   }
 
   if (syncChannel) {
+    await claimHosting(roomData.id, hostInstanceId); // before the message, so it can be checked
     syncChannel.send({
       type: 'broadcast',
       event: 'host_takeover',
@@ -721,11 +643,8 @@ async function handleRemoteHostTakeover() {
 
   try {
     if (syncChannel) {
-      await syncChannel.send({
-        type: 'broadcast',
-        event: 'room_status_update',
-        payload: { status: 'paused' }
-      });
+      // The room carries on with the new host, so guests aren't told it paused
+      if (syncInterval) clearInterval(syncInterval);
       await syncChannel.unsubscribe();
     }
   } catch (err) {
@@ -770,6 +689,7 @@ function broadcastPlaybackState() {
 
 // ── Participants ─────────────────────────────────────────────
 async function refreshParticipants() {
+  const run = ++participantsRun;
   let list = await getRoomParticipants(roomData.id);
   const banned = await getBannedParticipants(roomData.id);
 
@@ -777,9 +697,11 @@ async function refreshParticipants() {
     const presenceState = syncChannel.presenceState();
     const activePresence = Object.values(presenceState)
       .flat()
-      .filter((entry) => !entry.isHost && entry.token)
+      .filter((entry) => !entry.isHost && entry.pid)
       .map((entry) => ({
-        participant_token: entry.token,
+        // Guests only announce a public id. Their row, which the host can read, has the rest.
+        participant_token: list.find((row) => row.id === entry.pid)?.participant_token || '',
+        id: entry.pid,
         display_name: entry.name || 'Guest',
         is_guest: entry.isGuest !== undefined ? entry.isGuest : true,
       }));
@@ -798,32 +720,37 @@ async function refreshParticipants() {
   const activeTabContent = `
     <div class="p-row">
       <div class="p-row-info">
-        <span class="p-row-name">${escapeHtml(hostName)} <span style="color:var(--primary); font-size:0.8rem; margin-left:4px;">(Host)</span></span>
-        <span class="p-row-meta">Authenticated</span>
+        <span class="p-row-name">${escapeHtml(hostName)} <span class="p-row-host">Host</span></span>
+        <span class="p-row-meta">Signed in</span>
       </div>
     </div>
   ` + list.map(p => `
     <div class="p-row">
       <div class="p-row-info">
         <span class="p-row-name">${escapeHtml(p.display_name || 'Guest')}</span>
-        <span class="p-row-meta">${p.is_guest ? 'Guest' : 'Authenticated'}</span>
+        <span class="p-row-meta">${p.is_guest ? 'Guest' : 'Signed in'}</span>
       </div>
-      <button class="btn-kick" data-token="${p.participant_token}" data-name="${escapeHtml(p.display_name || 'Guest')}">Kick</button>
+      <button class="btn-kick" data-token="${escapeHtml(p.participant_token)}" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.display_name || 'Guest')}">Kick</button>
     </div>
   `).join('');
 
   // Banned participants tab
   const bannedTabContent = banned.length === 0
-    ? '<p style="color:var(--text-muted);text-align:center;padding:16px;font-size:0.85rem;">No banned users</p>'
+    ? '<p class="results-note">No one is banned</p>'
     : banned.map(b => `
       <div class="p-row">
         <div class="p-row-info">
-          <span class="p-row-name" style="color:#f87171;">🚫 ${escapeHtml(b.display_name || 'Unknown participant')}</span>
+          <span class="p-row-name">${escapeHtml(b.display_name || 'Unknown participant')}</span>
           <span class="p-row-meta">Banned ${new Date(b.banned_at).toLocaleDateString()}</span>
         </div>
-        <button class="btn-unban" data-token="${b.participant_token}">Unban</button>
+        <button class="btn-unban" data-token="${escapeHtml(b.participant_token)}">Unban</button>
       </div>
     `).join('');
+
+  if (run !== participantsRun) return; // a newer refresh is already on its way
+
+  // Keep the open tab open when the list refreshes under it
+  const onBannedTab = document.getElementById('dtab-banned')?.classList.contains('active');
 
   participantsList.innerHTML = `
     <div class="drawer-tabs">
@@ -848,13 +775,16 @@ async function refreshParticipants() {
     document.getElementById('dpanel-active').classList.add('hidden');
   });
 
+  if (onBannedTab) document.getElementById('dtab-banned').click();
+
   participantsList.querySelectorAll('.btn-kick').forEach(btn => {
     btn.addEventListener('click', async () => {
-      const nameToKick = btn.dataset.name || btn.dataset.token;
-      if (await showConfirm('Kick Participant', `Kick "${nameToKick}" from the room?`)) {
+      const nameToKick = btn.dataset.name;
+      if (await showConfirm('Kick participant', `Kick "${nameToKick}" from the room?`)) {
+        if (!btn.dataset.token) { showToast('That person has already left.', 'info'); return refreshParticipants(); }
         await kickParticipant(roomData.id, btn.dataset.token, btn.dataset.name);
         if (syncChannel) {
-          syncChannel.send({ type: 'broadcast', event: 'kick', payload: { participant_token: btn.dataset.token } });
+          syncChannel.send({ type: 'broadcast', event: 'kick', payload: { participant_id: btn.dataset.id } });
         }
         showToast('Participant kicked.', 'info');
         refreshParticipants();
@@ -968,9 +898,9 @@ document.getElementById('btn-reload-queue')?.addEventListener('click', async () 
     if (error) throw error;
 
     if (selection === 'reset') {
-      showToast('Restored history chronologically (FIFO)', 'success');
+      showToast('Songs are back in the queue with fresh votes', 'success');
     } else {
-      showToast('Restored history keeping original votes', 'success');
+      showToast('Songs are back in the queue with their votes', 'success');
     }
 
     // Broadcast reload event to participants so they clear their local caches
@@ -996,16 +926,27 @@ document.getElementById('btn-reload-queue')?.addEventListener('click', async () 
 });
 
 
-document.getElementById('btn-toggle-pin')?.addEventListener('click', () => {
-  // The PIN is stored as a bcrypt hash and is never sent to the client.
-  // We can only tell the host whether a PIN is set, not what it is.
-  showToast('PIN cannot be retrieved — it is stored securely. Share it with participants directly.', 'info');
+document.getElementById('btn-toggle-pin').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const label = document.getElementById('display-room-pin');
+  if (btn.getAttribute('aria-pressed') === 'true') {
+    btn.setAttribute('aria-pressed', 'false');
+    swapText(label, 'Show PIN');
+    return;
+  }
+  btn.disabled = true;
+  const pin = await getRoomPin(roomData.id);
+  btn.disabled = false;
+  if (!pin) { showToast('This PIN could not be loaded.', 'error'); return; }
+  btn.setAttribute('aria-pressed', 'true');
+  swapText(label, pin);
 });
 
 let isBlurred = false;
 document.getElementById('btn-blur-player')?.addEventListener('click', () => {
   isBlurred = !isBlurred;
   document.getElementById('player-blur-overlay').classList.toggle('active', isBlurred);
+  document.getElementById('btn-blur-player').setAttribute('aria-pressed', String(isBlurred));
   // No toast — silent toggle
 });
 
@@ -1044,7 +985,7 @@ btnToggleQr?.addEventListener('click', () => {
   const qrSection = document.getElementById('qr-section');
   if (!qrSection) return;
   const collapsed = qrSection.classList.toggle('collapsed');
-  btnToggleQr.textContent = collapsed ? 'Show QR details' : 'Hide QR details';
+  btnToggleQr.textContent = collapsed ? 'Show QR code' : 'Hide QR code';
   btnToggleQr.setAttribute('aria-expanded', String(!collapsed));
 });
 
@@ -1054,36 +995,6 @@ document.getElementById('participants-drawer')?.addEventListener('click', (e) =>
     e.currentTarget.classList.add('hidden');
   }
 });
-
-// ── Visualizer ───────────────────────────────────────────────
-function initVisualizer() {
-  const canvas = document.getElementById('visualizer-canvas');
-  const ctx = canvas.getContext('2d');
-  const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
-  window.addEventListener('resize', resize);
-  resize();
-
-  let time = 0;
-  function draw() {
-    requestAnimationFrame(draw);
-    time += 0.01;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const bars = 60;
-    const barWidth = canvas.width / bars;
-    const midY = canvas.height / 2;
-    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    gradient.addColorStop(0, 'rgba(124, 58, 237, 0.4)');
-    gradient.addColorStop(1, 'rgba(6, 182, 212, 0.4)');
-    ctx.fillStyle = gradient;
-    for (let i = 0; i < bars; i++) {
-      let noise = Math.sin(time + i * 0.2) * Math.cos(time * 0.5 + i * 0.1);
-      let amp = currentSong ? 200 : 40;
-      let h = Math.abs(noise) * amp + 10;
-      ctx.fillRect(i * barWidth, midY - h, barWidth - 4, h * 2);
-    }
-  }
-  draw();
-}
 
 // ── Confirm Modal ────────────────────────────────────────────
 function showConfirm(title, msg) {
@@ -1124,17 +1035,6 @@ function showReloadOptions() {
     document.getElementById('btn-reload-keep').onclick = () => cleanup('keep');
     document.getElementById('btn-reload-cancel').onclick = () => cleanup(null);
   });
-}
-
-function showToast(msg, type = 'info') {
-  while (toastContainer.children.length >= 2) {
-    toastContainer.firstElementChild.remove();
-  }
-  const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.textContent = msg;
-  toastContainer.appendChild(t);
-  setTimeout(() => { t.classList.add('toast-exit'); setTimeout(() => t.remove(), 300); }, 3500);
 }
 
 // Start

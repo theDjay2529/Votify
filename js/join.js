@@ -1,16 +1,6 @@
 import { supabase } from './supabase-config.js';
 import { getRoom, verifyRoomPin, roomRequiresPin } from './rooms.js';
-import { getOrCreateGuestToken } from './auth.js';
-
-// ── Toast ─────────────────────────────────────────────────────
-const toastContainer = document.getElementById('toast-container');
-function showToast(msg, type = 'info') {
-  const t = document.createElement('div');
-  t.className = `toast toast-${type}`;
-  t.textContent = msg;
-  toastContainer.appendChild(t);
-  setTimeout(() => { t.classList.add('toast-exit'); setTimeout(() => t.remove(), 300); }, 3500);
-}
+import { showToast } from './ui.js';
 
 // ── Step Manager ──────────────────────────────────────────────
 const steps = { code: 'step-code', pin: 'step-pin', identity: 'step-identity' };
@@ -52,7 +42,7 @@ document.getElementById('code-form').addEventListener('submit', async (e) => {
       errEl.textContent = 'Room not found or has ended. Double-check the code.';
       errEl.classList.remove('hidden');
       btn.disabled = false;
-      btn.textContent = 'Join Room →';
+      btn.textContent = 'Join room';
       return;
     }
     resolvedRoom = room;
@@ -72,7 +62,7 @@ document.getElementById('code-form').addEventListener('submit', async (e) => {
   }
 
   btn.disabled = false;
-  btn.textContent = 'Join Room →';
+  btn.textContent = 'Join room';
 });
 
 // ── Step 2: PIN Verification ──────────────────────────────────
@@ -96,27 +86,25 @@ document.getElementById('pin-form').addEventListener('submit', async (e) => {
       document.getElementById('pin-input').value = '';
       document.getElementById('pin-input').focus();
     } else {
-      // PIN correct — proceed to identity step
+      // PIN correct. Keep it for this tab: the room page has to send it to get in.
+      sessionStorage.setItem(`votify_pin_${resolvedRoom.code}`, pin);
       document.getElementById('identity-room-name').textContent = resolvedRoom.name;
       showStep('identity');
     }
-  } catch {
-    errEl.textContent = 'Verification failed. Please try again.';
+  } catch (err) {
+    errEl.textContent = err.message?.startsWith('Too many') ? err.message : 'Verification failed. Please try again.';
     errEl.classList.remove('hidden');
   }
 
   btn.disabled = false;
-  btn.textContent = 'Verify PIN →';
+  btn.textContent = 'Check PIN';
 });
 
 // ── Step 3: Identity ──────────────────────────────────────────
-function redirectToParticipant(token, displayName, isGuest) {
-  const params = new URLSearchParams({
-    room: resolvedRoom.code,
-    token,
-    name: displayName || '',
-    guest: isGuest ? '1' : '0',
-  });
+// The guest's token stays in this browser. It works like a password, so it
+// must not be in a link that people might share.
+function redirectToParticipant(displayName) {
+  const params = new URLSearchParams({ room: resolvedRoom.code, name: displayName, guest: '1' });
   window.location.href = `participant.html?${params.toString()}`;
 }
 
@@ -146,8 +134,7 @@ document.getElementById('btn-participant-google').addEventListener('click', asyn
 // Guest join
 document.getElementById('btn-guest').addEventListener('click', () => {
   const name = document.getElementById('guest-name').value.trim() || 'Guest';
-  const token = getOrCreateGuestToken();
-  redirectToParticipant(token, name, true);
+  redirectToParticipant(name);
 });
 
 // ── Handle direct QR-code links (?room=CODE already in URL) ──

@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 // ============================================================
-//  🔧 SUPABASE CONFIGURATION
+//  SUPABASE CONFIGURATION
 // ============================================================
 //  Credentials are loaded from environment variables (.env file).
 //  See .env.example for the required variables.
