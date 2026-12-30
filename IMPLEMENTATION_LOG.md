@@ -9,6 +9,7 @@ Working record for this project. Update it after every change: what changed, why
 - The redesign and the code for all 11 fixes are live at https://votify-delta.vercel.app since 2026-12-29 (commit `eb0a9b9`).
 - Djay ran `supabase-patch-v3.sql` on the live database on 2026-12-29. Outside access to emails, votes and PINs was then refused in a live check.
 - Checked live in Chrome on 2026-12-29: sign-in, dashboard, resuming a room, real YouTube playback, the turning record, and pausing. Still to check there: a guest voting from a phone, Google sign-in as a guest, a room with a PIN, Safari and Android TV.
+- 2026-12-31: Djay approved pushing the Listen Together fixes (gaps, reconnecting). Real phones are still to be tried.
 
 ## Project in short
 
@@ -66,6 +67,34 @@ Working record for this project. Update it after every change: what changed, why
 - A SQL comment mentions a Flutter app. If it exists, it needs updating before patch v3, because direct inserts and vote reads are now refused.
 
 ## Log
+
+### 2026-12-31: Listen Together without gaps
+
+**Why:** Djay heard the music break every 5 to 10 seconds on guests' devices in Listen Together.
+
+**Cause:** Every second the guest compared its position with one message from the host, and seeked if they differed by more than 0.4 s. A seek makes YouTube buffer, which is a gap, and the time lost buffering could cause the next seek. One late message was enough to start it. A short buffering pause on the host also paused every guest.
+
+**Change**
+
+- New `js/listen-sync.js` holds the sync. Small differences (0.15 to 2.5 s) are closed by playing 5 or 10% faster or slower for a few seconds. If the player refuses those speeds, it uses 25% for a shorter time.
+- It seeks only when starting, when the host skips within the song, or when more than 2.5 s behind, at most every 15 s unless the host skipped. It learns how long the device takes to start after a seek and aims ahead by that much.
+- The host's position comes from several messages and the host's own clock, so a late message no longer looks like drift.
+- A host buffering for under 2.5 s no longer pauses guests (`buffering` in the `sync_playback` message, `js/host.js`).
+- A guest who finishes a song just before the host no longer restarts it.
+- `js/participant.js` uses the new file. Resync and the offset buttons still work. An offset change is now also picked up without pressing Resync.
+- No database change.
+
+**Also fixed: stuck on "Connecting..."**
+
+- Djay found that Stop Listening followed by Start Listening never connected again. It made a second YouTube player on an element that already held one, and that player never reported ready.
+- The guest page now keeps its one player and reuses it (`onListenConnected` in `js/participant.js`). It loads whatever song is playing at that moment.
+- If YouTube doesn't answer within 12 s, the button comes back with a message, and the next try starts clean.
+
+**Checked**
+
+- Simulated 10 minutes of listening in 8 situations (slow phone, bad mobile data, host skipping, and so on). No seeks in normal play, usually within about 0.1 s of the target.
+- 113 browser checks pass, 15 of them new for these fixes. The reconnect check failed on the old code and passes now. YouTube, search and Realtime were stand-ins.
+- Not checked: real YouTube on real phones, including whether YouTube accepts 5% speed steps.
 
 ### 2026-12-29: Live check and small fixes
 

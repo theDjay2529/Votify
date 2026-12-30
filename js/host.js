@@ -671,7 +671,8 @@ function broadcastPlaybackState() {
   // Only broadcast if the player is fully ready
   if (typeof player.getPlayerState !== 'function') return;
 
-  const isPlaying = player.getPlayerState() === YT.PlayerState.PLAYING;
+  const state = player.getPlayerState();
+  const isPlaying = state === YT.PlayerState.PLAYING;
   const currentTime = player.getCurrentTime() || 0;
   
   syncChannel.send({
@@ -681,6 +682,7 @@ function broadcastPlaybackState() {
       songId: currentSong.id,
       youtubeId: currentSong.youtube_id,
       isPlaying,
+      buffering: state === YT.PlayerState.BUFFERING,
       currentTime,
       timestamp: Date.now()
     }

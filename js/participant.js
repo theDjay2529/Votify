@@ -8,6 +8,7 @@ import { supabase } from './supabase-config.js';
 import { getOrCreateGuestToken, getUser } from './auth.js';
 import { getRoom, joinRoom, removeParticipant, isParticipantBanned } from './rooms.js';
 import { escapeHtml, thumbImg, netScore, sortQueue, showToast, searchSkeleton, searchYouTube, updateList, swapText, ICONS } from './ui.js';
+import { createListenSync } from './listen-sync.js';
 import { castUpvote, castDownvote, removeVote, submitSkipVote, getVoteForItem, getSkipVoteCount, handleReloadLocalCleanups, syncLocalStateFromDB } from './voting.js';
 
 // ── State ──
@@ -28,8 +29,11 @@ let isListenPlayerReady = false;
 let isListeningActive = false;
 let lastSongUpdatedAt = 0;
 let playbackOffset = parseFloat(localStorage.getItem('votify_playback_offset') || '0.25');
-let lastPlaybackPayload = null;
-let lastPlaybackPayloadReceivedTime = 0;
+const listenSync = createListenSync({
+  getPlayer: () => listenPlayer,
+  getOffset: () => playbackOffset,
+  onStatus: (text) => setListenStatus(text)
+});
 
 // ── DOM Elements ──
 const searchInput     = document.getElementById('search-input');
@@ -276,34 +280,35 @@ function clearResyncHighlight() {
 }
 
 function triggerImmediateSync() {
-  if (!lastPlaybackPayload || !isListeningActive || !isListenPlayerReady || !listenPlayer) {
+  if (!isListeningActive || !isListenPlayerReady || !currentSong || !listenSync.resync()) {
     setListenStatus('Playback not active or player not ready.');
     return;
-  }
-  if (lastPlaybackPayload.songId !== currentSong?.id) return;
-
-  if (lastPlaybackPayload.isPlaying) {
-    // High precision correction: add age of the last payload to the current playback sync point
-    const payloadAgeSeconds = (Date.now() - lastPlaybackPayloadReceivedTime) / 1000;
-    const expectedTime = lastPlaybackPayload.currentTime + payloadAgeSeconds + 0.05 + playbackOffset;
-    
-    listenPlayer.seekTo(expectedTime, true);
-    if (listenPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
-      listenPlayer.playVideo();
-    }
-    setListenStatus('Playing in sync with host.');
-  } else {
-    if (listenPlayer.getPlayerState() === YT.PlayerState.PLAYING) {
-      listenPlayer.pauseVideo();
-      setListenStatus('Host paused playback.');
-    }
   }
   clearResyncHighlight();
 }
 
+function onListenConnected() {
+  isListenPlayerReady = true;
+  isListeningActive = true;
+  listenSync.reset();
+  listenPlayer.setVolume(listenVolume?.value ?? 100);
+  btnStartListening.textContent = 'Stop Listening';
+  btnStartListening.classList.add('active-listen');
+  btnStartListening.disabled = false;
+  if (btnResyncAudio) btnResyncAudio.disabled = false;
+  setListenStatus('Connected. Waiting for host playback.');
+  if (currentSong) {
+    listenPlayer.loadVideoById(currentSong.youtube_id);
+    listenPlayer.pauseVideo();
+  }
+}
+
+let connectAttempt = 0;
+
 async function startListening() {
   if (isListeningActive && isListenPlayerReady) {
     isListeningActive = false;
+    listenSync.reset();
     listenPlayer.stopVideo();
     btnStartListening.textContent = 'Start Listening';
     btnStartListening.classList.remove('active-listen');
@@ -312,8 +317,27 @@ async function startListening() {
     return;
   }
 
+  // Reuse the player: a second one on the same element never becomes ready
+  if (listenPlayer && isListenPlayerReady) {
+    onListenConnected();
+    return;
+  }
+
   btnStartListening.disabled = true;
   btnStartListening.textContent = 'Connecting...';
+
+  // Give the button back if YouTube doesn't answer
+  const attempt = ++connectAttempt;
+  setTimeout(() => {
+    if (isListenPlayerReady) return;
+    connectAttempt++;
+    listenPlayer?.destroy?.();
+    listenPlayer = null;
+    isListeningActive = false;
+    btnStartListening.textContent = 'Start Listening';
+    btnStartListening.disabled = false;
+    setListenStatus('Could not connect. Please try again.', true);
+  }, 12000);
   
   if (!window.YT || !window.YT.Player) {
     await new Promise(r => {
@@ -321,6 +345,7 @@ async function startListening() {
         if (window.YT && window.YT.Player) { clearInterval(interval); r(); }
       }, 100);
     });
+    if (attempt !== connectAttempt) return; // gave up while YouTube was loading
   }
 
   isListeningActive = true;
@@ -336,19 +361,7 @@ async function startListening() {
       playsinline: 1
     },
     events: {
-      onReady: () => {
-        isListenPlayerReady = true;
-        listenPlayer.setVolume(listenVolume?.value ?? 100);
-        btnStartListening.textContent = 'Stop Listening';
-        btnStartListening.classList.add('active-listen');
-        btnStartListening.disabled = false;
-        if (btnResyncAudio) btnResyncAudio.disabled = false;
-        setListenStatus('Connected. Waiting for host playback.');
-        if (currentSong) {
-          listenPlayer.loadVideoById(currentSong.youtube_id);
-          listenPlayer.pauseVideo();
-        }
-      },
+      onReady: onListenConnected,
       onError: (e) => {
         console.error('[Votify] Participant player error:', e.data);
         setListenStatus('Error loading audio. Will retry next song.', true);
@@ -596,6 +609,7 @@ function updateNowPlaying(song, updatedAt = 0) {
   updateSkipProgress();
 
   if (changed && isListeningActive && isListenPlayerReady) {
+    listenSync.reset();
     listenPlayer.loadVideoById(song.youtube_id);
     listenPlayer.pauseVideo(); // Wait for sync ping to play
     setListenStatus('Loaded next song. Waiting for host playback.');
@@ -674,30 +688,7 @@ function setupRealtime() {
       if (!isListeningActive || !isListenPlayerReady || !listenPlayer) return;
       if (payload.songId !== currentSong?.id) return;
 
-      // Cache the last received sync message and timestamp
-      lastPlaybackPayload = payload;
-      lastPlaybackPayloadReceivedTime = Date.now();
-
-      if (payload.isPlaying) {
-        // High precision sync: adjust by latency estimate and client offset
-        const expectedTime = payload.currentTime + 0.05 + playbackOffset;
-        const myTime = listenPlayer.getCurrentTime() || 0;
-        
-        if (listenPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
-           listenPlayer.playVideo();
-           setListenStatus('Playing in sync with host.');
-        }
-
-        // Tighten drift threshold to 0.4s for precise sync without breaking audio buffer
-        if (Math.abs(expectedTime - myTime) > 0.4) {
-          listenPlayer.seekTo(expectedTime, true);
-        }
-      } else {
-        if (listenPlayer.getPlayerState() === YT.PlayerState.PLAYING) {
-          listenPlayer.pauseVideo();
-          setListenStatus('Host paused playback.');
-        }
-      }
+      listenSync.onHost(payload);
     })
     .on('broadcast', { event: 'skip_update' }, () => {
       updateSkipProgress();
