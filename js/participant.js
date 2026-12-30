@@ -8,7 +8,6 @@ import { supabase } from './supabase-config.js';
 import { getOrCreateGuestToken, getUser } from './auth.js';
 import { getRoom, joinRoom, removeParticipant, isParticipantBanned } from './rooms.js';
 import { escapeHtml, thumbImg, netScore, sortQueue, showToast, searchSkeleton, searchYouTube, updateList, swapText, ICONS } from './ui.js';
-import { createListenSync } from './listen-sync.js';
 import { castUpvote, castDownvote, removeVote, submitSkipVote, getVoteForItem, getSkipVoteCount, handleReloadLocalCleanups, syncLocalStateFromDB } from './voting.js';
 
 // ── State ──
@@ -29,11 +28,14 @@ let isListenPlayerReady = false;
 let isListeningActive = false;
 let lastSongUpdatedAt = 0;
 let playbackOffset = parseFloat(localStorage.getItem('votify_playback_offset') || '0.25');
-const listenSync = createListenSync({
-  getPlayer: () => listenPlayer,
-  getOffset: () => playbackOffset,
-  onStatus: (text) => setListenStatus(text)
-});
+let lastPlaybackPayload = null;
+let lastPlaybackPayloadReceivedTime = 0;
+// Auto-resync: recent differences from the host, and when it may next jump
+let recentDrifts = [];
+let nextAutoSeekAt = 0;
+let autoSeeks = 0;         // small corrections made during this song
+let seekCost = 0;          // how far behind this device lands after a jump
+let measureSeek = false;
 
 // ── DOM Elements ──
 const searchInput     = document.getElementById('search-input');
@@ -280,17 +282,82 @@ function clearResyncHighlight() {
 }
 
 function triggerImmediateSync() {
-  if (!isListeningActive || !isListenPlayerReady || !currentSong || !listenSync.resync()) {
+  if (!lastPlaybackPayload || !isListeningActive || !isListenPlayerReady || !listenPlayer) {
     setListenStatus('Playback not active or player not ready.');
     return;
   }
+  if (lastPlaybackPayload.songId !== currentSong?.id) return;
+
+  if (lastPlaybackPayload.isPlaying) {
+    // High precision correction: add age of the last payload to the current playback sync point
+    const payloadAgeSeconds = (Date.now() - lastPlaybackPayloadReceivedTime) / 1000;
+    const expectedTime = lastPlaybackPayload.currentTime + payloadAgeSeconds + 0.05 + playbackOffset;
+    
+    listenPlayer.seekTo(expectedTime, true);
+    if (listenPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
+      listenPlayer.playVideo();
+    }
+    setListenStatus('Playing in sync with host.');
+  } else {
+    if (listenPlayer.getPlayerState() === YT.PlayerState.PLAYING) {
+      listenPlayer.pauseVideo();
+      setListenStatus('Host paused playback.');
+    }
+  }
   clearResyncHighlight();
+}
+
+function resetAutoResync() {
+  recentDrifts = [];
+  nextAutoSeekAt = 0;
+  autoSeeks = 0;
+  measureSeek = false;
+}
+
+/**
+ * Jump to the host's position only when really out of step. Every jump makes
+ * YouTube rebuffer, which is heard as a gap, so one late message isn't enough.
+ */
+function autoResync(expectedTime, myTime) {
+  if (listenPlayer.getPlayerState() === YT.PlayerState.BUFFERING) {
+    recentDrifts = [];
+    return;
+  }
+  const drift = expectedTime - myTime;
+
+  // Far off: just joined, or the host skipped within the song. Once playing,
+  // the next message has to agree, because this one may just be late.
+  if (Math.abs(drift) > 2 && !(Math.abs(recentDrifts.at(-1)) <= 2)) {
+    recentDrifts = [];
+    measureSeek = true;
+    listenPlayer.seekTo(expectedTime + seekCost, true);
+    return;
+  }
+
+  recentDrifts.push(drift);
+  if (recentDrifts.length > 5) recentDrifts.shift();
+  if (recentDrifts.length < 5) return;
+  const usual = [...recentDrifts].sort((a, b) => a - b)[2];
+
+  if (measureSeek) {
+    measureSeek = false;
+    seekCost = Math.min(1.5, Math.max(0, seekCost + usual));
+  }
+  // If two jumps didn't bring us within 0.4s, more of them only add gaps
+  if (Math.abs(usual) <= (autoSeeks < 2 ? 0.4 : 1) || Date.now() < nextAutoSeekAt) return;
+
+  // Aim ahead by what the jump costs, and wait longer before each new try
+  listenPlayer.seekTo(expectedTime + seekCost, true);
+  recentDrifts = [];
+  measureSeek = true;
+  nextAutoSeekAt = Date.now() + Math.min(10000 * 2 ** autoSeeks, 300000);
+  autoSeeks++;
 }
 
 function onListenConnected() {
   isListenPlayerReady = true;
   isListeningActive = true;
-  listenSync.reset();
+  resetAutoResync();
   listenPlayer.setVolume(listenVolume?.value ?? 100);
   btnStartListening.textContent = 'Stop Listening';
   btnStartListening.classList.add('active-listen');
@@ -298,7 +365,14 @@ function onListenConnected() {
   if (btnResyncAudio) btnResyncAudio.disabled = false;
   setListenStatus('Connected. Waiting for host playback.');
   if (currentSong) {
-    listenPlayer.loadVideoById(currentSong.youtube_id);
+    // Load at the host's position, so the song doesn't start from the beginning
+    const last = lastPlaybackPayload;
+    let startAt = 0;
+    if (last?.songId === currentSong.id) {
+      const age = last.isPlaying ? (Date.now() - lastPlaybackPayloadReceivedTime) / 1000 : 0;
+      startAt = Math.max(0, last.currentTime + age + 0.05 + playbackOffset + (last.isPlaying ? seekCost : 0));
+    }
+    listenPlayer.loadVideoById(currentSong.youtube_id, startAt);
     listenPlayer.pauseVideo();
   }
 }
@@ -308,7 +382,6 @@ let connectAttempt = 0;
 async function startListening() {
   if (isListeningActive && isListenPlayerReady) {
     isListeningActive = false;
-    listenSync.reset();
     listenPlayer.stopVideo();
     btnStartListening.textContent = 'Start Listening';
     btnStartListening.classList.remove('active-listen');
@@ -609,7 +682,7 @@ function updateNowPlaying(song, updatedAt = 0) {
   updateSkipProgress();
 
   if (changed && isListeningActive && isListenPlayerReady) {
-    listenSync.reset();
+    resetAutoResync();
     listenPlayer.loadVideoById(song.youtube_id);
     listenPlayer.pauseVideo(); // Wait for sync ping to play
     setListenStatus('Loaded next song. Waiting for host playback.');
@@ -685,10 +758,31 @@ function setupRealtime() {
       }
     })
     .on('broadcast', { event: 'sync_playback' }, ({ payload }) => {
-      if (!isListeningActive || !isListenPlayerReady || !listenPlayer) return;
       if (payload.songId !== currentSong?.id) return;
+      if (payload.buffering) return; // a short hiccup on the host shouldn't stop the guests
 
-      listenSync.onHost(payload);
+      // Cache the last received sync message and timestamp
+      lastPlaybackPayload = payload;
+      lastPlaybackPayloadReceivedTime = Date.now();
+      if (!isListeningActive || !isListenPlayerReady || !listenPlayer) return;
+
+      if (payload.isPlaying) {
+        // High precision sync: adjust by latency estimate and client offset
+        const expectedTime = payload.currentTime + 0.05 + playbackOffset;
+        const myTime = listenPlayer.getCurrentTime() || 0;
+        
+        if (listenPlayer.getPlayerState() !== YT.PlayerState.PLAYING) {
+           listenPlayer.playVideo();
+           setListenStatus('Playing in sync with host.');
+        }
+
+        autoResync(expectedTime, myTime);
+      } else {
+        if (listenPlayer.getPlayerState() === YT.PlayerState.PLAYING) {
+          listenPlayer.pauseVideo();
+          setListenStatus('Host paused playback.');
+        }
+      }
     })
     .on('broadcast', { event: 'skip_update' }, () => {
       updateSkipProgress();

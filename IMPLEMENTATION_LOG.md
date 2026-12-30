@@ -9,7 +9,7 @@ Working record for this project. Update it after every change: what changed, why
 - The redesign and the code for all 11 fixes are live at https://votify-delta.vercel.app since 2026-12-29 (commit `eb0a9b9`).
 - Djay ran `supabase-patch-v3.sql` on the live database on 2026-12-29. Outside access to emails, votes and PINs was then refused in a live check.
 - Checked live in Chrome on 2026-12-29: sign-in, dashboard, resuming a room, real YouTube playback, the turning record, and pausing. Still to check there: a guest voting from a phone, Google sign-in as a guest, a room with a PIN, Safari and Android TV.
-- 2026-12-31: Djay approved pushing the Listen Together fixes (gaps, reconnecting). Real phones are still to be tried.
+- 2026-12-31: Djay tried the first Listen Together fix (`eefa77f`) on a phone and rejected it. The old resync is back, with only the auto-resync stutter and the reconnect fixed.
 
 ## Project in short
 
@@ -67,6 +67,26 @@ Working record for this project. Update it after every change: what changed, why
 - A SQL comment mentions a Flutter app. If it exists, it needs updating before patch v3, because direct inserts and vote reads are now refused.
 
 ## Log
+
+### 2026-12-31: Old resync back, only the stutter fixed
+
+**Why:** Djay found the new sync worse than the old one, and a song started from the beginning after stopping and starting. Djay wants the old sync and its 0.25 s delay, with only the stutter fixed.
+
+**What went wrong:** The jump to the host's position was sent while YouTube was still loading, so it was lost, and the next one had to wait 15 s.
+
+**Change**
+
+- Removed `js/listen-sync.js` and all speed changes. The old timing, the 0.25 s delay, Resync and the offset buttons are as they were.
+- Auto-resync (`autoResync` in `js/participant.js`) now jumps for a small difference only when the middle value of the last 5 messages is over 0.4 s. It aims ahead by the time a jump costs on that device, waits 10 s, then 20 s and so on before the next one, and after two in a song it accepts up to 1 s.
+- Differences over 2 s are still corrected straight away, or on the second message if already playing in step.
+- Starting again loads the song at the host's position instead of from the beginning.
+- Kept from the entry below: the "Connecting..." fix, and a buffering host no longer pauses guests.
+
+**Checked**
+
+- Reproduced the restart from the beginning on `eefa77f` in a browser test. It passes now.
+- Simulated 10 minutes on 7 kinds of connection: 2 to 4 jumps in total.
+- 115 browser checks pass. YouTube, search and Realtime were stand-ins. Real phones are still to be tried.
 
 ### 2026-12-31: Listen Together without gaps
 
